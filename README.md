@@ -130,6 +130,12 @@ daty i uwagi — checkbox „także pozycje bez stanu” dokłada resztę katalo
    wpisz ilość → Enter; albo „tryb +1") lub wpisuj ręcznie. Licznik postępu „X / N",
    filtry „tylko policzone / oznaczone". **Spis zapisuje się na żywo do pliku (przeżywa
    F5)** jako zdarzenia `PHYSICAL_COUNT`. „Zapisz audyt", „Eksportuj CSV".
+5b. **Aktualizuj stan Glofox** — w *Spisie* przycisk pokazuje tabelę **było / będzie /
+   różnica** dla policzonych pozycji i pobiera `glofox-aktualizacja-stanow-….json`. Na
+   `app.glofox.com` kliknij drugi bookmarklet **„Glofox ← stany”**, wskaż plik: pokaże to samo
+   z „było” **na żywo** (ostrzeże, gdy stan zmienił się od snapshotu) i zapisze dopiero po
+   **TAK** (`POST /products/upsert`, pełny obiekt, zmieniony tylko `stock`), potem kontrolny
+   odczyt. Niepoliczone nie są ruszane; produkty spoza katalogu są pomijane i wypisane.
 6. **Daty ważności** — osobna zakładka: produkt, data z opakowania, ilość. Statusy
    „przeterminowane / krótka data / ok”, „wycofano” zdejmuje partię (ślad zostaje).
 7. **Zamówienia** — stan bieżący (spis, a gdy nie policzono — Glofox), zużycie
@@ -147,6 +153,9 @@ daty i uwagi — checkbox „także pozycje bez stanu” dokłada resztę katalo
 
 - **Stan:** `GET /products/listview/1/9999/null/1` — auth `Bearer` + `x-glofox-branch-id`.
   Cena jest na wariancie (`presentation.retail_price`), warianty bez nazw, EAN w `name`.
+- **Zapis (stan/cena/nazwa) i nowe produkty:** `POST /products/upsert` — pełny obiekt produktu
+  z listview, zmienione tylko pole; **bez `_id` = nowy produkt** (potwierdzone 2026-11-07).
+  Odpowiedź: `{Product:{...}}`. Szczegóły i skrypty: `docs/zapis-stanow/README.md`.
 - **Sprzedaż:** `GET /data-api/v1/studios/{branchId}/sales/drilldown-by-item-net-sales?date_start&date_end&revenue_stream_type=Products`.
   **Brak ID produktu** — złączenie po `invoice_item_name` = `Product.name` (po normalizacji).
   Bookmarklet robi to złączenie i emituje już `{productId, presentationId, qty}`.
@@ -184,4 +193,6 @@ Do szybkiego testu UI bez Glofox jest `src/fixtures/sample-snapshot.json`.
 | `src/storage/file.ts` | import/eksport JSON + eksport CSV audytu |
 | `scripts/build-bookmarklet.mjs` | minifikuje most → `bookmarklet.generated.ts` (link `javascript:`) |
 | `src/bridge/glofox-grab.bookmarklet.js` | most danych z app.glofox.com |
+| `src/bridge/glofox-apply.bookmarklet.js` | zapis stanów do Glofoxa (było/będzie/TAK + kontrola) |
+| `src/model/stockUpdate.ts` | plik aktualizacji stanów ze spisu (czyste, testowane) |
 | `src/ui/*` | zakładki: Pobierz dane, Stan, Dostawy, Sprzedaż, Spis, Daty ważności, Zamówienia, Raport, Ustawienia |

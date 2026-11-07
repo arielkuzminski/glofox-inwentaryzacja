@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { BOOKMARKLET } from "../bridge/bookmarklet.generated";
+import { BOOKMARKLET, APPLY_BOOKMARKLET } from "../bridge/bookmarklet.generated";
 
 // Zakładka „Pobierz dane": przeciągany bookmarklet zamiast wklejania do konsoli co cykl.
 export function BridgeView() {
@@ -68,6 +68,30 @@ export function BridgeView() {
             <strong>„Importuj snapshot z bookmarkletu"</strong>.
           </li>
         </ol>
+      </div>
+
+      <div className="panel">
+        <h2>Zapis stanów do Glofox</h2>
+        <p className="muted" style={{ marginTop: 0 }}>
+          Po spisie panel przygotowuje plik <code>glofox-aktualizacja-stanow-….json</code>{" "}
+          (przycisk <strong>„Aktualizuj stan Glofox”</strong> w zakładce <em>Spis</em>). Wgrywa go
+          drugi bookmarklet, odpalany na <code>app.glofox.com</code>: pokaże{" "}
+          <strong>było (na żywo) / będzie / różnica</strong> i zapisze dopiero po Twoim{" "}
+          <strong>TAK</strong>.
+        </p>
+        <div style={{ marginTop: 8, marginBottom: 8 }}>
+          <a
+            className="bookmarklet"
+            href={APPLY_BOOKMARKLET}
+            onClick={(e) => e.preventDefault()}
+          >
+            Glofox ← stany
+          </a>
+        </div>
+        <span className="muted">
+          Przeciągnij na pasek zakładek (raz), potem kliknij <strong>na karcie Glofoxa</strong> i
+          wskaż pobrany plik.
+        </span>
       </div>
 
       <div className="panel">

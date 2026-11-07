@@ -17,6 +17,7 @@ import {
 } from "../storage/franchise";
 import { useSort } from "./useSort";
 import { AuditTable } from "./AuditTable";
+import { StockUpdatePanel } from "./StockUpdatePanel";
 
 export function AuditView({
   report,
@@ -38,6 +39,7 @@ export function AuditView({
   const [plusOne, setPlusOne] = useState(false);
   const [scanMsg, setScanMsg] = useState<string | null>(null);
   const [exportAll, setExportAll] = useState(false);
+  const [showUpdate, setShowUpdate] = useState(false);
 
   // Bufor aktualnie edytowanego pola — commit (Enter/blur) zapisuje do ledgera.
   const [draft, setDraft] = useState<Record<string, string>>({});
@@ -325,6 +327,19 @@ export function AuditView({
             także pozycje bez stanu
           </label>
         </div>
+        <div className="row" style={{ marginTop: 8, alignItems: "center" }}>
+          <span className="muted" style={{ fontSize: 13 }}>
+            Wyrównanie stanu w Glofox do spisu:
+          </span>
+          <button
+            onClick={() => setShowUpdate((v) => !v)}
+            disabled={!audit || (stats?.countedVariants ?? 0) === 0}
+            title="Pokaże było/będzie dla policzonych pozycji i przygotuje plik dla zapisu do Glofoxa"
+          >
+            Aktualizuj stan Glofox
+          </button>
+        </div>
+        {showUpdate && audit && <StockUpdatePanel audit={audit} />}
         {windowWarn && <p className="warn" style={{ marginBottom: 0 }}>{windowWarn}</p>}
         {stats && (
           <div style={{ marginTop: 16 }}>
