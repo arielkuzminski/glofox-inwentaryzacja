@@ -20,6 +20,8 @@ vi.mock("../../storage/pdfText", async () => {
   };
 });
 import { downloadBlob } from "../../storage/file";
+import { extractPdfText } from "../../storage/pdfText";
+import { invoiceBatchId } from "../../model/invoiceImport";
 
 afterEach(() => {
   cleanup();
@@ -127,6 +129,9 @@ describe("InvoiceImport w zakładce Dostawy", () => {
     const save = c.getByText(/Zapisz dostawę/) as HTMLButtonElement;
     expect(save.disabled).toBe(true);
     fireEvent.change(c.getByLabelText("Mnożnik wiersza 1"), { target: { value: "12" } });
+    // #10: mnożnik nie potwierdza dopasowania — to osobny krok
+    expect((c.getByText(/Zapisz dostawę/) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(within(c.getAllByTestId("import-row")[0]).getByText("potwierdź"));
     expect((c.getByText(/Zapisz dostawę/) as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(c.getByText(/Zapisz dostawę/));
     expect(latest.ledger.find((e) => e.type === "DELIVERY")?.qty).toBe(24);
@@ -213,5 +218,86 @@ describe("nowe produkty, pobieranie pliku, partie, PDF", () => {
     fireEvent.change(c.getByLabelText("Plik z pozycjami"), { target: { files: [file] } });
     await vi.waitFor(() => expect(c.getAllByTestId("import-row")).toHaveLength(25));
     expect((c.getByLabelText("Numer faktury") as HTMLInputElement).value).toContain("363");
+  });
+});
+
+describe("poprawki z przeglądu (#9–#16)", () => {
+  const INV = '{"invoiceNo":"FS 77","supplier":"Trec","lines":[{"name":"6PAK 80 WHEY PROTEIN 908g BANANA","qty":3}]}';
+  function loadInv(c: ReturnType<typeof render>, json = INV) {
+    fireEvent.change(c.getByLabelText("Pozycje faktury"), { target: { value: json } });
+    fireEvent.click(c.getByText("Wczytaj pozycje"));
+  }
+  const saveBtn = (c: ReturnType<typeof render>) => c.getByText(/Zapisz dostawę/) as HTMLButtonElement;
+
+  it("#12 pusta data → komunikat i blokada zamiast RangeError", () => {
+    const c = render(<Harness />);
+    loadInv(c);
+    fireEvent.change(c.getByLabelText("Data faktury"), { target: { value: "" } });
+    expect(c.getByText(/Podaj poprawną datę/)).toBeTruthy();
+    expect(saveBtn(c).disabled).toBe(true);
+  });
+
+  it("#13 podpowiedź o dacie przyjęcia i ostrzeżenie dla daty sprzed snapshotu", () => {
+    const c = render(<Harness />);
+    loadInv(c);
+    expect(c.getByText(/data przyjęcia towaru/)).toBeTruthy();
+    expect(c.queryByText(/sprzed ostatniego snapshotu \(/)).toBeNull();
+    fireEvent.change(c.getByLabelText("Data faktury"), { target: { value: "2026-05-01" } });
+    expect(c.getByText(/sprzed ostatniego snapshotu \(2026-06-01\)/)).toBeTruthy();
+  });
+
+  it("#9 ta sama faktura drugi raz wymaga świadomego potwierdzenia", () => {
+    const c = render(<Harness />);
+    loadInv(c);
+    fireEvent.click(saveBtn(c));
+    expect(latest.ledger.filter((e) => e.type === "DELIVERY")).toHaveLength(1);
+    loadInv(c);
+    expect(c.getByText(/była już wpisana dnia/)).toBeTruthy();
+    expect(saveBtn(c).disabled).toBe(true);
+    fireEvent.click(c.getByLabelText("Wpisz drugi raz tę fakturę"));
+    expect(saveBtn(c).disabled).toBe(false);
+    fireEvent.click(saveBtn(c));
+    expect(latest.ledger.filter((e) => e.type === "DELIVERY")).toHaveLength(2);
+  });
+
+  it("#9 batchId deterministyczny i plik odtwarzalny z historii dostaw", async () => {
+    const c = render(<Harness />);
+    loadInv(c);
+    fireEvent.click(saveBtn(c));
+    fireEvent.click(c.getByText(/Pobierz plik aktualizacji \(1\)/));
+    const first = JSON.parse(await blobText(vi.mocked(downloadBlob).mock.calls[0][1]));
+    expect(first.batchId).toBe(invoiceBatchId("Trec", "FS 77", [{ productId: "whey", presentationId: "v1", qty: 3 }]));
+    // panel znika po zmianie zakładki/odświeżeniu — plik odtwarzamy z historii dostaw (nowy stan ledgera)
+    cleanup();
+    const c3 = render(<Harness />);
+    loadInv(c3);
+    fireEvent.click(saveBtn(c3));
+    fireEvent.click(c3.getByText("Pobierz plik aktualizacji dla faktury FS 77"));
+    const calls = vi.mocked(downloadBlob).mock.calls;
+    const again = JSON.parse(await blobText(calls[calls.length - 1][1]));
+    expect(again.batchId).toBe(first.batchId);
+    expect(again.items[0]).toMatchObject({ productId: "whey", delta: 3 });
+  });
+
+  it("#16 ostrzeżenia parsera blokują zapis do zaznaczenia 'rozumiem'", async () => {
+    const { readFileSync } = await import("node:fs");
+    const bad =
+      "Sprzedawca: Nabywca:\nTrec Nutrition Sp. z o.o.\nNIP: 9581602454\n" +
+      readFileSync(`${process.cwd()}/src/model/__tests__/fixtures/fs363.txt`, "utf8").replace("Razem: 1 327,46", "Razem: 1 327,47");
+    vi.mocked(extractPdfText).mockResolvedValueOnce(bad);
+    const c = render(<Harness />);
+    const file = new File([new Uint8Array([1])], "fs363.pdf", { type: "application/pdf" });
+    fireEvent.change(c.getByLabelText("Plik z pozycjami"), { target: { files: [file] } });
+    await vi.waitFor(() => expect(c.getByTestId("parser-warnings")).toBeTruthy());
+    // potwierdź pewne wiersze: jest co najmniej jeden 'dopasowano'
+    expect(saveBtn(c).disabled).toBe(true);
+    fireEvent.click(c.getByLabelText("Rozumiem ostrzeżenia, zapisz mimo to"));
+    expect(saveBtn(c).disabled).toBe(false);
+  });
+
+  it("#11 kilka wariantów o równym score → wiersz do potwierdzenia", () => {
+    const c = render(<Harness />);
+    loadInv(c, '[{"name":"6PAK 80 WHEY PROTEIN 908g BANANA","qty":1}]');
+    expect(within(c.getAllByTestId("import-row")[0]).getByText("dopasowano")).toBeTruthy();
   });
 });

@@ -4,6 +4,10 @@ import { recordDelivery } from "../model/ledger";
 import { addExpiryBatch } from "../model/expiry";
 import {
   buildImportRows,
+  dateBeforeSnapshotWarning,
+  findInvoiceDuplicates,
+  invoiceBatchId,
+  parseDeliveryDate,
   duplicateWarning,
   expiryBatchesFor,
   newProductReady,
@@ -50,7 +54,16 @@ export function InvoiceImport({
   const [supplier, setSupplier] = useState("");
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [search, setSearch] = useState<Record<number, string>>({});
-  const [saved, setSaved] = useState<{ deliveries: DeliveryInput[]; label: string; newProducts: NewProductItem[] } | null>(null);
+  const [saved, setSaved] = useState<{
+    deliveries: DeliveryInput[];
+    label: string;
+    batchId: string;
+    newProducts: NewProductItem[];
+  } | null>(null);
+  const [parserWarnings, setParserWarnings] = useState<string[]>([]);
+  const [warningsAck, setWarningsAck] = useState(false);
+  // zgoda na drugi wpis tej samej faktury dotyczy konkretnej pary (numer, dostawca)
+  const [dupOkFor, setDupOkFor] = useState("");
 
   const nameOf = (k: string) => catalogRows.find((r) => keyOf(r.productId, r.presentationId) === k)?.productName ?? k;
 
@@ -60,6 +73,8 @@ export function InvoiceImport({
 
   function applyParsed(parsed: ParsedImport) {
     setErrors(parsed.errors);
+    setParserWarnings(parsed.warnings ?? []);
+    setWarningsAck(false);
     setRows(buildImportRows(parsed.lines, report.catalog));
     setSearch({});
     setSaved(null);
@@ -102,8 +117,16 @@ export function InvoiceImport({
   const readyNew = rows.filter((r) => newProductReady(r, report.catalog));
   const total = ready.reduce((s, r) => s + r.qtyInUnits, 0);
 
+  const at = parseDeliveryDate(date);
+  const snapshotWarn = dateBeforeSnapshotWarning(date, report);
+  const dups = findInvoiceDuplicates(report.ledger, invoiceNo, supplier);
+  const dupKey = `${invoiceNo.trim().toLowerCase()}|${supplier.trim().toLowerCase()}`;
+  const dupConfirmed = dups.length === 0 || dupOkFor === dupKey;
+  const warningsOk = parserWarnings.length === 0 || warningsAck;
+  const canSave = ready.length + readyNew.length > 0 && at !== null && dupConfirmed && warningsOk;
+
   function save() {
-    const at = new Date(date + "T12:00:00").toISOString();
+    if (!at || !canSave) return;
     const note = invoiceNo.trim() || undefined;
     update((rep) =>
       ready.reduce((acc, r) => {
@@ -132,9 +155,11 @@ export function InvoiceImport({
         });
       }, rep),
     );
+    const grouped = groupByVariant(ready);
     setSaved({
-      deliveries: groupByVariant(ready),
+      deliveries: grouped,
       label: invoiceNo.trim(),
+      batchId: invoiceBatchId(supplier, invoiceNo, grouped),
       newProducts: toNewProducts(rows, report.catalog),
     });
     setRows([]);
@@ -195,6 +220,45 @@ export function InvoiceImport({
               <input id="inv-date" aria-label="Data faktury" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
             </div>
           </div>
+          <p className="muted" style={{ marginTop: 0 }}>
+            Data = <strong>data przyjęcia towaru</strong> (nie data faktury). Dostawy sprzed ostatniego snapshotu nie
+            wejdą do rozbieżności księgowej.
+          </p>
+          {at === null && <p className="warn">Podaj poprawną datę przyjęcia towaru (RRRR-MM-DD) — bez niej nie zapiszę dostawy.</p>}
+          {snapshotWarn && <p className="warn">{snapshotWarn}</p>}
+          {parserWarnings.length > 0 && (
+            <div className="warn" data-testid="parser-warnings">
+              <strong>Parser faktury zgłosił ostrzeżenia:</strong>
+              <ul>
+                {parserWarnings.map((w) => (
+                  <li key={w}>{w}</li>
+                ))}
+              </ul>
+              <label>
+                <input
+                  type="checkbox"
+                  aria-label="Rozumiem ostrzeżenia, zapisz mimo to"
+                  checked={warningsAck}
+                  onChange={(e) => setWarningsAck(e.target.checked)}
+                />{" "}
+                rozumiem, zapisz mimo to
+              </label>
+            </div>
+          )}
+          {dups.length > 0 && (
+            <div className="warn" data-testid="duplicate-invoice">
+              Ta faktura była już wpisana dnia {new Date(dups[0].at).toLocaleDateString("pl-PL")}; wpisać drugi raz?{" "}
+              <label>
+                <input
+                  type="checkbox"
+                  aria-label="Wpisz drugi raz tę fakturę"
+                  checked={dupOkFor === dupKey}
+                  onChange={(e) => setDupOkFor(e.target.checked ? dupKey : "")}
+                />{" "}
+                tak, wpisz drugi raz
+              </label>
+            </div>
+          )}
           <table>
             <thead>
               <tr>
@@ -227,6 +291,9 @@ export function InvoiceImport({
                       {r.line.name}
                       {r.line.ean && <div className="muted">{r.line.ean}</div>}
                       {r.line.unit && <div className="muted">{r.line.unit}</div>}
+                      {r.ambiguous && (
+                        <div className="warn">kilka wariantów pasuje tak samo — wybierz właściwy</div>
+                      )}
                       {(r.line.batches?.length ?? 0) > 0 && (
                         <div className="muted">partie z datą ważności: {r.line.batches!.length}</div>
                       )}
@@ -281,7 +348,7 @@ export function InvoiceImport({
                     </td>
                     <td>{STATUS_LABEL[r.status]}</td>
                     <td>
-                      {r.status === "ask" && r.chosen && !r.needsMultiplier && (
+                      {r.status === "ask" && r.chosen && (
                         <button className="ghost" onClick={() => patch(r.id, (x) => chooseVariant(x, x.chosen!))}>
                           potwierdź
                         </button>
@@ -377,7 +444,7 @@ export function InvoiceImport({
             </tbody>
           </table>
           <div className="row" style={{ marginTop: 10, alignItems: "center" }}>
-            <button onClick={save} disabled={ready.length + readyNew.length === 0}>
+            <button onClick={save} disabled={!canSave}>
               Zapisz dostawę ({ready.length} poz., {total} szt{readyNew.length > 0 ? `, nowych: ${readyNew.length}` : ""})
             </button>
             <span className="muted">
@@ -395,6 +462,7 @@ export function InvoiceImport({
           catalog={report.catalog}
           branchId={report.branchId}
           label={saved.label}
+          batchId={saved.batchId}
           newProducts={saved.newProducts}
         />
       )}

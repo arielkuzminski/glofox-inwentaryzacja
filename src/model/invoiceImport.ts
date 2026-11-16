@@ -4,7 +4,7 @@
 import { extractEan, rankMatches, type Match } from "./match";
 import type { NewProductItem, VatRate } from "./stockUpdate";
 import type { ParsedInvoice } from "./invoice";
-import type { Product } from "./types";
+import type { LedgerEvent, Product, ReportState } from "./types";
 
 export interface ImportBatch {
   batch: string;
@@ -59,6 +59,8 @@ export interface ImportRow {
   warnings: string[];
   /** Obecne, gdy status = "new". */
   draft?: NewProductDraft;
+  /** Kilka wariantów/produktów ma to samo najlepsze score — człowiek musi wybrać. */
+  ambiguous?: boolean;
 }
 
 const BULK_UNIT = /^(karton|zgrzewka)$/i;
@@ -108,10 +110,17 @@ export function buildImportRows(lines: ImportLine[], catalog: Product[]): Import
       status = top.confidence === "high" ? "matched" : "ask";
       chosen = { productId: top.productId, presentationId: top.presentationId };
     } else status = "new";
+    // #11: równe najlepsze score u kilku kandydatów (np. produkt z wieloma wariantami) → nie zgadujemy.
+    const ambiguous =
+      !!top &&
+      top.confidence !== "none" &&
+      candidates.slice(1).some((c) => c.confidence !== "none" && Math.abs(c.score - top.score) < 1e-9);
+    if (ambiguous && status === "matched") status = "ask";
     if (needsMultiplier && status === "matched") status = "ask";
     const base = { line, needsMultiplier, multiplier: undefined };
     return {
       draft: status === "new" ? defaultDraft(line) : undefined,
+      ambiguous: ambiguous || undefined,
       id,
       line,
       status,
@@ -135,12 +144,12 @@ export function chooseVariant(row: ImportRow, chosen: VariantRef): ImportRow {
   return { ...row, chosen, status };
 }
 
+/**
+ * Mnożnik NIE potwierdza dopasowania: gotowość wymaga dwóch osobnych decyzji
+ * (poprawny mnożnik + potwierdzone dopasowanie). Wyczyszczenie mnożnika cofa 'matched' do 'ask'.
+ */
 export function setMultiplier(row: ImportRow, multiplier: number): ImportRow {
   const next = recalc({ ...row, multiplier });
-  if (next.status === "ask" && next.chosen && isPositiveInt(multiplier) && row.needsMultiplier) {
-    // Człowiek świadomie podał mnożnik dla wybranego wariantu — to też potwierdzenie.
-    return { ...next, status: "matched" };
-  }
   if (next.status === "matched" && !isPositiveInt(multiplier)) return { ...next, status: "ask" };
   return next;
 }
@@ -230,7 +239,8 @@ export function parsedInvoiceToImport(inv: ParsedInvoice): ParsedImport {
     invoiceNo: inv.invoiceNo,
     supplier: inv.supplier,
     issueDate: inv.issueDate,
-    errors: inv.warnings,
+    errors: [],
+    warnings: inv.warnings,
     lines: inv.lines.map((l) => ({
       name: l.name,
       ...(l.ean ? { ean: l.ean } : {}),
@@ -274,13 +284,29 @@ export function groupByVariant(rows: ImportRow[]): VariantQty[] {
 export interface ParsedImport {
   lines: ImportLine[];
   errors: string[];
+  /** Ostrzeżenia parsera faktury (sumy, ilości, nierozpoznany wiersz) — blokują zapis do potwierdzenia. */
+  warnings?: string[];
   invoiceNo?: string;
   supplier?: string;
   issueDate?: string;
 }
 
+/** Kropka + dokładnie 3 cyfry (np. „1.000") to tysiące albo ułamek — nie zgadujemy. */
+const AMBIGUOUS_DOT = /\.\d{3}(?!\d)/;
+
+function ambiguousQty(raw: unknown): string | null {
+  return typeof raw === "string" && AMBIGUOUS_DOT.test(raw.trim())
+    ? `niejednoznaczna liczba "${raw.trim()}" — użyj 1000 lub 1,000`
+    : null;
+}
+
 function toLine(o: unknown, where: string, errors: string[]): ImportLine | null {
   const r = o as Record<string, unknown> | null;
+  const amb = ambiguousQty(r?.qty);
+  if (amb) {
+    errors.push(`${where}: ${amb}`);
+    return null;
+  }
   const qty = typeof r?.qty === "number" ? r.qty : Number(String(r?.qty ?? "").replace(",", "."));
   if (!r || typeof r.name !== "string" || !r.name.trim() || r.qty === undefined || !Number.isFinite(qty)) {
     errors.push(`${where}: brak nazwy lub ilości`);
@@ -320,6 +346,11 @@ export function parseImportText(text: string): ParsedImport {
       return;
     }
     const [ean, name, q] = cols;
+    const amb = ambiguousQty(q);
+    if (amb) {
+      errors.push(`linia ${i + 1}: ${amb}`);
+      return;
+    }
     const qty = Number(q.replace(",", "."));
     if (i === 0 && !Number.isFinite(qty) && !/^\d{8,14}$/.test(ean)) return; // nagłówek
     if (!name || q === "" || !Number.isFinite(qty)) {
@@ -329,4 +360,86 @@ export function parseImportText(text: string): ParsedImport {
     lines.push(ean ? { ean, name, qty } : { name, qty });
   });
   return { lines, errors };
+}
+
+
+// ───────────────────────── data, duplikaty faktur, batchId ─────────────────────────
+
+/** Data przyjęcia towaru (YYYY-MM-DD) → ISO z południem lokalnym; pusta/niepoprawna → null. */
+export function parseDeliveryDate(day: string): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
+  const [y, m, dd] = day.split("-").map(Number);
+  const d = new Date(y, m - 1, dd, 12);
+  // odrzuca daty „z przelewem" (np. 2026-13-45 albo 2026-02-31)
+  if (d.getFullYear() !== y || d.getMonth() !== m - 1 || d.getDate() !== dd) return null;
+  return d.toISOString();
+}
+
+/** Ostrzeżenie, gdy data przyjęcia jest sprzed ostatniego snapshotu (dostawa nie wejdzie do rozbieżności księgowej). */
+export function dateBeforeSnapshotWarning(day: string, report: ReportState): string | null {
+  const at = parseDeliveryDate(day);
+  if (!at) return null;
+  let last = "";
+  for (const e of report.ledger) if (e.type === "SNAPSHOT" && e.at > last) last = e.at;
+  if (!last || at >= last) return null;
+  return `Data jest sprzed ostatniego snapshotu (${last.slice(0, 10)}) — taka dostawa nie wejdzie do rozbieżności księgowej, bo stan ze snapshotu już ją zawiera.`;
+}
+
+const norm = (x: string | undefined) => (x ?? "").trim().toLowerCase();
+
+/** Wcześniejsze zdarzenia DELIVERY tej samej faktury (ten sam numer; dostawca równy albo niepodany po którejś stronie). */
+export function findInvoiceDuplicates(
+  ledger: LedgerEvent[],
+  invoiceNo: string,
+  supplier: string,
+): LedgerEvent[] {
+  const no = norm(invoiceNo);
+  if (!no) return [];
+  const sup = norm(supplier);
+  return ledger.filter(
+    (e) =>
+      e.type === "DELIVERY" &&
+      norm(e.invoiceNo) === no &&
+      (!sup || !norm(e.supplier) || norm(e.supplier) === sup),
+  );
+}
+
+/** Pozycje dostawy danej faktury odtworzone z ledgera (sumy per wariant). */
+export function deliveriesForInvoice(
+  ledger: LedgerEvent[],
+  invoiceNo: string,
+  supplier: string,
+): VariantQty[] {
+  const map = new Map<string, VariantQty>();
+  for (const e of findInvoiceDuplicates(ledger, invoiceNo, supplier)) {
+    const k = `${e.productId}::${e.presentationId}`;
+    const cur = map.get(k);
+    if (cur) cur.qty += e.qty;
+    else map.set(k, { productId: e.productId, presentationId: e.presentationId, qty: e.qty });
+  }
+  return [...map.values()];
+}
+
+function fnv1a(str: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, "0");
+}
+
+/**
+ * Deterministyczny batchId: dostawca + numer faktury + krótki hash zestawu pozycji i ilości
+ * (bez czasu, kolejność pozycji bez znaczenia). Ta sama faktura daje ten sam id, więc bookmarklet
+ * rozpozna ponowny zapis. Nowe produkty NIE wchodzą do hasha, żeby plik dało się odtworzyć z ledgera.
+ */
+export function invoiceBatchId(supplier: string, invoiceNo: string, items: VariantQty[]): string {
+  const canon = items
+    .map((i) => `${i.productId}::${i.presentationId}:${i.qty}`)
+    .sort()
+    .join("|");
+  const slug = (x: string) => x.trim().replace(/\s+/g, "_").replace(/[^\w.\-/]/g, "");
+  const parts = [slug(supplier), slug(invoiceNo)].filter(Boolean);
+  return ["dostawa", ...parts, fnv1a(canon)].join("-");
 }
