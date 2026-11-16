@@ -1,6 +1,7 @@
 # Test żywy na app.glofox.com — lista kontrolna
 
 **Dla kogo:** dla Ciebie, przy komputerze, w klubie. **Ile to trwa:** ok. 45–60 minut.
+**Kolejność wykonania: przygotowanie → A (kroki A0–A2) → D → A3 → B → C.**
 **Po co:** sprawdzamy na prawdziwym Glofoxie, że zapis stanów, zakładanie produktu z VAT
 i import faktury działają tak, jak w testach — **zanim** użyjesz ich przy prawdziwej dostawie.
 
@@ -77,20 +78,27 @@ Najpierw sprawdzamy samo połączenie, bez zmiany czegokolwiek.
    ```
 
    (np. `5902114041809;PROTEIN BOOGIE BAR PEANUT BUTTER;1`) → **Wczytaj pozycje**.
-2. W tabeli wiersz powinien mieć status **dopasowano** i **właściwy produkt**. Jeśli jest
-   „do potwierdzenia” — sprawdź nazwę i kliknij **potwierdź**.
-3. Kliknij **„Zapisz dostawę (1 poz., 1 szt)”**. Pod tabelą pojawi się panel
+2. Pojawi się tabela i pola nad nią. Wpisz **Numer faktury: `TEST-A1`** (dzięki temu panel
+   zapamięta tę „fakturę” i będzie można odtworzyć plik z historii). Sprawdź, że **Data**
+   to dzisiejsza data (to data przyjęcia towaru).
+3. W tabeli wiersz powinien mieć status **dopasowano** i **właściwy produkt**. Jeśli jest
+   „do potwierdzenia” (np. pasuje kilka wariantów) — sprawdź nazwę i kliknij **potwierdź**.
+   Nie powinno być pomarańczowych ostrzeżeń.
+4. Kliknij **„Zapisz dostawę (1 poz., 1 szt)”**. Pod tabelą pojawi się panel
    **„Aktualizacja stanu w Glofox po dostawie”**: **Było N → Dostawa +1 → Będzie N+1**.
-4. Kliknij **„Pobierz plik aktualizacji”**.
-5. Przejdź na kartę **app.glofox.com** (Store) i kliknij zakładkę **„Glofox ← stany”**. Wskaż
+5. Kliknij **„Pobierz plik aktualizacji”** i **zachowaj ten plik** — przyda się w teście D.
+6. Przejdź na kartę **app.glofox.com** (Store) i kliknij zakładkę **„Glofox ← stany”**. Wskaż
    pobrany plik.
-6. W oknie sprawdź: **jeden** produkt, kolumny **Było (Glofox teraz) = N**, **Będzie = N+1**,
+7. W oknie sprawdź: **jeden** produkt, kolumny **Było (Glofox teraz) = N**, **Będzie = N+1**,
    różnica **+1**. Jeśli widzisz **cokolwiek innego** (inny produkt, inne liczby, więcej
    pozycji) — kliknij **Anuluj** i przejdź do części „Gdy coś pójdzie źle”.
-7. Kliknij **„TAK, zapisz (1 zmian)”**.
+8. Kliknij **„TAK, zapisz (1 zmian)”**.
 
 ✅ **Powodzenie:** okno kończy się zielonym **„Zapisano i sprawdzono: 1 z 1 produktów.”**
 Na karcie Glofox odśwież Store — produkt ma stan **N+1**.
+
+> **Zachowaj plik z kroku 5 i nie przechodź jeszcze do A3** — za chwilę (test D)
+> wczytamy go drugi raz, żeby sprawdzić, że nic się nie zapisze podwójnie.
 
 ### A3. Powrót do stanu wyjściowego (spis)
 
@@ -121,6 +129,7 @@ Na karcie Glofox odśwież Store — produkt ma stan **N+1**.
    ```
 
    → **Wczytaj pozycje**. (Stan początkowy będzie **1** — panel nie przyjmuje zera.)
+   Wpisz **Numer faktury: `TEST-B1`**.
 2. W wierszu kliknij **nowy** (jeśli status nie jest już „nowy produkt”). Pod wierszem:
    - nazwa: **TEST NIE KUPOWAĆ**,
    - **Cena sprzedaży: 1,00**,
@@ -173,20 +182,58 @@ Produkt testowy **nie może zostać** w sklepie (klient mógłby go kupić, a w 
 2. **Dostawy** → **Import faktury dostawy** → w polu **„Plik z pozycjami”** wskaż **PDF faktury FS 363**
    (plik zapisany z Pobranych).
 3. Sprawdź nad tabelą:
-   - numer faktury **FS 363/SH/KSA/11/2026**, data **2026-11-13**,
-   - **brak pomarańczowych ostrzeżeń** (suma pozycji zgadza się z fakturą, 1 327,46 zł).
+   - numer faktury **FS 363/SH/KSA/11/2026**, **Data** 2026-11-13 (to data faktury — przy
+     prawdziwej dostawie ustawiłbyś tu dzień przyjęcia towaru),
+   - **brak pomarańczowej ramki „Parser faktury zgłosił ostrzeżenia”** (suma pozycji zgadza się
+     z fakturą, 1 327,46 zł),
+   - może się pojawić **ostrzeżenie o dacie sprzed ostatniego snapshotu** — to normalne dla
+     starej faktury i w tym teście je ignorujemy.
 4. Sprawdź w tabeli:
    - **25 wierszy**,
    - większość **dopasowano**, część **do potwierdzenia** albo **nowy produkt** (spodziewamy się ok. 21
      dopasowań i ok. 4 nowych — dokładna liczba zależy od katalogu),
    - pozycje z **„(k)”** w nazwie dopasowują się do produktów z **[k]**.
 5. Kliknij **potwierdź** przy 2–3 wierszach „do potwierdzenia”, żeby sprawdzić, że przycisk działa.
+   (Wiersze z kartonem/zgrzewką wymagają mnożnika **i** osobnego „potwierdź”; tu ich nie ma.)
 6. Kliknij **„Zapisz dostawę”** → pojawi się panel **Było / Dostawa / Będzie**.
    **NIE klikaj „Glofox ← stany”.** Plik aktualizacji możesz pobrać i obejrzeć, ale **nie wgrywaj go**.
 7. Zamknij okno incognito.
 
 ✅ **Powodzenie:** 25 pozycji, sumy bez ostrzeżeń, dopasowania sensowne, panel „Było → Dostawa → Będzie”
 pokazuje poprawne liczby. **W Glofoxie nic się nie zmieniło.**
+
+**Bonus (30 sekund), jeszcze przed zamknięciem okna:** wczytaj ten sam PDF **jeszcze raz** i spróbuj
+kliknąć „Zapisz dostawę” — przycisk ma być **szary**, a nad tabelą ma być komunikat
+**„Ta faktura była już wpisana dnia … ; wpisać drugi raz?”**. Dopiero zaznaczenie
+**„tak, wpisz drugi raz”** go odblokowuje. **Nie zaznaczaj** — to tylko sprawdzenie blokady.
+
+---
+
+## Test D — ten sam plik drugi raz (nic nie może się zapisać)
+
+**Co sprawdzamy:** czy bookmarklet nie dołoży dostawy podwójnie, gdy ktoś wczyta ten sam plik jeszcze raz.
+Robisz to **zaraz po teście A (krok A2)**, w **tej samej przeglądarce** (pamięć zapisanych partii
+trzyma się w przeglądarce, na karcie Glofoxa).
+
+1. Na karcie **app.glofox.com** (Store) kliknij zakładkę **„Glofox ← stany”** i wskaż **ten sam plik**
+   z kroku A2.5.
+2. Wyskoczy okienko: **„ta partia (…) była już w całości zapisana w tej przeglądarce … OK = przerwij
+   (zalecane), Anuluj = zapisz mimo to”**. Kliknij **OK**.
+3. Okno bookmarkletu się **nie otwiera**, nic się nie zapisuje. Odśwież Store — stan produktu nadal **N+1**
+   (jeszcze **przed** powrotem z testu A3).
+
+✅ **Powodzenie:** pytanie „ta partia … była już w całości zapisana”, po **OK** stan bez zmian.
+
+**Wariant bez pliku (opcjonalnie):** w panelu → **Dostawy → Historia dostaw** kliknij
+**„Pobierz plik aktualizacji dla faktury TEST-A1”**. To plik odtworzony z ewidencji — ma ten sam
+identyfikator partii, więc bookmarklet też zapyta „ta partia była już zapisana” (kliknij **OK**).
+
+> **Nigdy nie klikaj „Anuluj”** w tym okienku w tym teście — to „zapisz mimo to” i produkt dostałby
+> kolejne +1 (stan N+2).
+>
+> Gdyby zapis A2 kiedyś przerwał się w połowie (błąd, zamknięta karta), ponowne wczytanie pliku zachowa się
+> inaczej: okno pokaże **„Wiersze już zapisane wcześniej (pominę…)”** i zapisze tylko brakujące wiersze.
+> To też jest poprawne — ale w tym teście spodziewamy się pytania „w całości zapisana”.
 
 ---
 
@@ -196,8 +243,9 @@ pokazuje poprawne liczby. **W Glofoxie nic się nie zmieniło.**
 |------|--------------|
 | Przygotowanie | snapshot wczytany, Audyt VAT pokazuje rozkład stawek |
 | A | okno było/będzie zgodne, „Zapisano i sprawdzono: 1 z 1”, po powrocie stan = N |
+| D | drugi raz ten sam plik → pytanie „w całości zapisana”, po OK nic się nie zmienia |
 | B | „nowych założonych z VAT: 1 z 1”, TEST nie jest w „Produkty bez VAT”, po sprzątaniu go nie ma |
-| C | 25 pozycji, brak ostrzeżeń, **żaden** zapis do Glofoxa |
+| C | 25 pozycji, brak ostrzeżeń, ta sama faktura drugi raz zablokowana, **żaden** zapis do Glofoxa |
 
 Wszystko zielone = można użyć importu faktury przy prawdziwej dostawie.
 
