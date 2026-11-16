@@ -173,3 +173,30 @@ describe("recordCountNote / countNoteMap", () => {
     expect([...after.values()]).toEqual([]);
   });
 });
+
+describe("pola VAT produktu", () => {
+  it("ingestSnapshot zachowuje vatRate/vatName/vatError, a stare snapshoty bez nich działają", () => {
+    const s = snap("2026-06-01T10:00:00.000Z");
+    s.products.push(
+      { productId: "P2", name: "Z VAT", presentations: [], vatRate: 23, vatName: "VAT 23%" },
+      { productId: "P3", name: "Błąd", presentations: [], vatRate: null, vatName: null, vatError: true },
+    );
+    const r = ingestSnapshot(emptyReport(), s);
+    const by = Object.fromEntries(r.catalog.map((p) => [p.productId, p]));
+    expect(by.P2.vatRate).toBe(23);
+    expect(by.P2.vatName).toBe("VAT 23%");
+    expect(by.P3.vatError).toBe(true);
+    expect("vatRate" in by.P1).toBe(false);
+  });
+
+  it("świeży snapshot nadpisuje stare dane o VAT", () => {
+    const a = snap("2026-06-01T10:00:00.000Z");
+    a.products[0].vatRate = null;
+    a.products[0].vatError = true;
+    const b = snap("2026-06-08T10:00:00.000Z");
+    b.products[0].vatRate = 23;
+    const r = ingestSnapshot(ingestSnapshot(emptyReport(), a), b);
+    expect(r.catalog[0].vatRate).toBe(23);
+    expect(r.catalog[0].vatError).toBeUndefined();
+  });
+});
