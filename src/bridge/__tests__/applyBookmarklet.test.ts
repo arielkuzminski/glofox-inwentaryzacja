@@ -54,6 +54,7 @@ function newWorld(): World {
   return { live, calls: [], assigned: new Map(), breakdownShowsVat: true, newCounter: 0, listviewCalls: 0, upsertCount: 0 };
 }
 
+const origInputClick = HTMLInputElement.prototype.click;
 const json = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status });
 const upserts = (w: World) => w.calls.filter((c) => c.url.endsWith("/products/upsert"));
 
@@ -116,7 +117,7 @@ function installMocks(w: World, plan: unknown, opts: { confirm?: boolean } = {})
   window.fetch = globalThis.fetch;
   // Wybór pliku: input.click() od razu „wybiera” plan.
   HTMLInputElement.prototype.click = function () {
-    if (this.type !== "file") return;
+    if (this.type !== "file") return origInputClick.call(this); // checkboxy działają normalnie
     Object.defineProperty(this, "files", { value: [{ text: async () => JSON.stringify(plan) }], configurable: true });
     queueMicrotask(() => this.dispatchEvent(new Event("change")));
   };
@@ -703,5 +704,171 @@ describe("runda 13: kategorie jako zbiór `categories` i duplikat ≠ niepowodze
     await runAndConfirm();
     expect(ls("glofox-apply-batches")).not.toContain("B-REALFAIL");
     expect(ls("glofox-apply-wip")).toContain("B-REALFAIL");
+  });
+});
+
+// ───────────────── runda 16: ostrzeżenie „wygląda na już zapisane” (produkt + delta) ─────────────────
+
+const LOG_KEY = "glofox-apply-log";
+const HOUR = 3600_000;
+interface LogEntry { productId: string; presentationId: string; delta: number; batchId?: string; at: number; invoiceNo?: string; supplier?: string }
+const seedLog = (entries: LogEntry[]) => localStorage.setItem(LOG_KEY, JSON.stringify(entries));
+const readLog = (): LogEntry[] => JSON.parse(localStorage.getItem(LOG_KEY) || "[]");
+const entry = (productId: string, delta: number, ageH: number, extra: Partial<LogEntry> = {}): LogEntry => ({
+  productId, presentationId: `V${productId}`, delta, batchId: "OLD-BATCH", at: Date.now() - ageH * HOUR, ...extra,
+});
+const checkboxFor = (name: string) =>
+  [...document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((c) => c.getAttribute("aria-label") === `Pomiń ${name}`);
+
+describe("runda 16: log zapisanych wierszy i ostrzeżenie produkt+delta", () => {
+  it("zapis delty trafia do logu (produkt, wariant, delta, batchId, czas, faktura/dostawca z pliku)", async () => {
+    const w = newWorld();
+    installMocks(w, v2([delta("A", "Cola", 5)], { batchId: "B-LOG", invoiceNo: "FS 1/26", supplier: "Trec" }));
+    const t0 = Date.now();
+    await runAndConfirm();
+    const log = readLog();
+    expect(log).toHaveLength(1);
+    expect(log[0]).toMatchObject({ productId: "A", presentationId: "VA", delta: 5, batchId: "B-LOG", invoiceNo: "FS 1/26", supplier: "Trec" });
+    expect(log[0].at).toBeGreaterThanOrEqual(t0);
+  });
+
+  it("ten sam produkt+delta z INNYM batchId: ostrzeżenie, domyślnie zaznaczone pominięcie; „Zapisz wszystkie” pozwala zapisać", async () => {
+    const w = newWorld();
+    installMocks(w, v2([delta("A", "Cola", 5)], { batchId: "B1" }));
+    await runAndConfirm();
+    expect(stockOf(w, "A")).toBe(25);
+
+    closeModal();
+    installMocks(w, v2([delta("A", "Cola", 5)], { batchId: "B2" }));
+    await open();
+    expect(newText()).toContain("wygląda na już zapisane");
+    expect(checkboxFor("Cola")!.checked).toBe(true);
+    expect(buttonStarting("TAK, zapisz")!.disabled).toBe(true); // wszystko pominięte
+    const before = w.upsertCount;
+    buttonStarting("Zapisz wszystkie")!.click();
+    expect(checkboxFor("Cola")!.checked).toBe(false);
+    await clickGo("TAK, zapisz (1");
+    expect(w.upsertCount).toBe(before + 1);
+    expect(stockOf(w, "A")).toBe(30);
+  });
+
+  it("okno wyniku rozróżnia: zapisane / pominięte jako już zapisane / duplikat produktu", async () => {
+    const w = newWorld();
+    w.live.set("D", product("D", "Baton stary 5900000000099", 3));
+    seedLog([entry("A", 5, 1)]);
+    const np = { name: "5900000000099 Nowy Baton 50g", ean: "5900000000099", price: 9.99, stock: 1, vatRate: 23, neighborProductId: "A" };
+    installMocks(w, v2([delta("A", "Cola", 5), delta("B", "Fanta", 3)], { batchId: "B-3WAY", newProducts: [np] }));
+    await open();
+    const text = await clickGo("TAK, zapisz (1");
+    expect(text).toContain("Zapisano i sprawdzono: 1 z 1");
+    expect(text).toContain("Pominięte jako już zapisane: 1");
+    expect(text).toContain("Pominięte jako duplikat: 1");
+    expect(stockOf(w, "A")).toBe(20);
+    expect(stockOf(w, "B")).toBe(11);
+  });
+
+  it("wpis starszy niż 24 h: wiersz oznaczony, ale pominięcie DOMYŚLNIE niezaznaczone", async () => {
+    const w = newWorld();
+    seedLog([entry("A", 5, 30)]);
+    installMocks(w, v2([delta("A", "Cola", 5)], { batchId: "B-OLD" }));
+    await open();
+    expect(newText()).toContain("wygląda na już zapisane");
+    expect(newText()).toMatch(/30 h temu/);
+    expect(checkboxFor("Cola")!.checked).toBe(false);
+    expect(buttonStarting("TAK, zapisz (1")).toBeTruthy();
+  });
+
+  it("TTL 7 dni: starszy wpis nie wywołuje ostrzeżenia", async () => {
+    const w = newWorld();
+    seedLog([entry("A", 5, 8 * 24)]);
+    installMocks(w, v2([delta("A", "Cola", 5)], { batchId: "B-TTL" }));
+    await open();
+    expect(newText()).not.toContain("wygląda na już zapisane");
+    expect(buttonStarting("TAK, zapisz (1")).toBeTruthy();
+  });
+
+  it("log ma max 500 wpisów (najstarsze wypadają) i przeterminowane są czyszczone przy zapisie", async () => {
+    const w = newWorld();
+    const many: LogEntry[] = Array.from({ length: 600 }, (_, i) => entry(`X${i}`, 1, 2 + i / 1000));
+    many.push(entry("OLD", 1, 9 * 24));
+    seedLog(many);
+    installMocks(w, v2([delta("A", "Cola", 5)], { batchId: "B-MAX" }));
+    await runAndConfirm();
+    const log = readLog();
+    expect(log.length).toBeLessThanOrEqual(500);
+    expect(log.some((e) => e.productId === "A")).toBe(true);
+    expect(log.some((e) => e.productId === "OLD")).toBe(false);
+  });
+
+  it("inna delta tego samego produktu nie jest podejrzana", async () => {
+    const w = newWorld();
+    seedLog([entry("A", 5, 1)]);
+    installMocks(w, v2([delta("A", "Cola", 6)], { batchId: "B-DIFF" }));
+    await open();
+    expect(newText()).not.toContain("wygląda na już zapisane");
+  });
+
+  it("plik z invoiceNo: ta sama faktura = silne dopasowanie (domyślnie pomiń nawet po 30 h); inna faktura = brak ostrzeżenia", async () => {
+    const w = newWorld();
+    seedLog([entry("A", 5, 30, { invoiceNo: "FS 1/26", supplier: "Trec" })]);
+    installMocks(w, v2([delta("A", "Cola", 5)], { batchId: "B-INV", invoiceNo: "fs 1/26", supplier: "TREC" }));
+    await open();
+    expect(newText()).toContain("wygląda na już zapisane");
+    expect(newText()).toContain("ta sama faktura");
+    expect(checkboxFor("Cola")!.checked).toBe(true);
+
+    closeModal();
+    installMocks(w, v2([delta("A", "Cola", 5)], { batchId: "B-INV2", invoiceNo: "FS 2/26", supplier: "Trec" }));
+    await open();
+    expect(newText()).not.toContain("wygląda na już zapisane");
+  });
+
+  it("świadome odznaczenie per wiersz: tylko odznaczony wiersz zostaje zapisany", async () => {
+    const w = newWorld();
+    seedLog([entry("A", 5, 1), entry("B", 3, 1)]);
+    installMocks(w, v2([delta("A", "Cola", 5), delta("B", "Fanta", 3)], { batchId: "B-PICK" }));
+    await open();
+    expect(checkboxFor("Cola")!.checked).toBe(true);
+    expect(checkboxFor("Fanta")!.checked).toBe(true);
+    checkboxFor("Fanta")!.click(); // odznacz = zapisz mimo ostrzeżenia
+    expect(checkboxFor("Fanta")!.checked).toBe(false);
+    const text = await clickGo("TAK, zapisz (1");
+    expect(stockOf(w, "A")).toBe(20);
+    expect(stockOf(w, "B")).toBe(11);
+    expect(text).toContain("Pominięte jako już zapisane: 1");
+  });
+
+  it("„Pomiń wszystkie podejrzane” zaznacza pominięcie także dla wpisów starszych niż 24 h", async () => {
+    const w = newWorld();
+    seedLog([entry("A", 5, 30), entry("B", 3, 40)]);
+    installMocks(w, v2([delta("A", "Cola", 5), delta("B", "Fanta", 3)], { batchId: "B-ALL" }));
+    await open();
+    expect(checkboxFor("Cola")!.checked).toBe(false);
+    buttonStarting("Pomiń wszystkie podejrzane")!.click();
+    expect(checkboxFor("Cola")!.checked).toBe(true);
+    expect(checkboxFor("Fanta")!.checked).toBe(true);
+    expect(buttonStarting("TAK, zapisz")!.disabled).toBe(true);
+  });
+
+  it("plik dostawy bez batchId (np. zapis ręczny) też jest sprawdzany względem logu", async () => {
+    const w = newWorld();
+    seedLog([entry("A", 5, 1)]);
+    installMocks(w, v2([delta("A", "Cola", 5)]));
+    await open();
+    expect(newText()).toContain("wygląda na już zapisane");
+  });
+
+  it("wpis z TEJ SAMEJ partii nie jest „podejrzany” (to robi idempotencja wierszy), a spis (v1) nie jest w ogóle sprawdzany", async () => {
+    const w = newWorld();
+    seedLog([entry("A", 5, 1, { batchId: "B-SAME" })]);
+    installMocks(w, v2([delta("A", "Cola", 5)], { batchId: "B-SAME" }));
+    await open();
+    expect(newText()).not.toContain("wygląda na już zapisane");
+
+    closeModal();
+    seedLog([entry("A", -3, 1)]);
+    installMocks(w, v1([{ productId: "A", presentationId: "VA", name: "Cola", was: 23, will: 20 }]));
+    await open();
+    expect(newText()).not.toContain("wygląda na już zapisane");
   });
 });
