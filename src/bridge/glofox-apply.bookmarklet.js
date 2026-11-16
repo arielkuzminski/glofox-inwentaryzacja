@@ -245,6 +245,37 @@
     return res.json();
   }
 
+  // POST, po którym Glofox odpowiada PUSTYM ciałem (assigned-taxes) — res.json() by wybuchło.
+  async function postRaw(url, body) {
+    const call = () =>
+      fetch(url, {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          Authorization: `Bearer ${auth.token}`,
+          "x-glofox-branch-id": auth.branchId,
+          "x-glofox-source": "dashboard",
+          Accept: "application/json, text/plain, */*",
+          "Content-Type": "application/json;charset=UTF-8",
+        },
+        body: JSON.stringify(body),
+      });
+    await ensureToken();
+    let res = await call();
+    if (res.status === 401) {
+      auth.token = "";
+      await ensureToken();
+      res = await call();
+    }
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const txt = await res.text();
+    try {
+      return txt ? JSON.parse(txt) : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
   // --- 2. Stany NA ŻYWO ---------------------------------------------------
   function indexLive(raw) {
     const arr = Array.isArray(raw) ? raw : raw?.data ?? raw?.products ?? [];
@@ -292,6 +323,7 @@
       rows.push({ it, now, delta: it.will - now, will: it.will, drift: now !== it.was, isDelta: false });
     }
   }
+  const newProds = Array.isArray(plan.newProducts) ? plan.newProducts : [];
   const toWrite = rows.filter((r) => r.delta !== 0);
   const same = rows.length - toWrite.length;
 
@@ -355,11 +387,12 @@
   const drift = toWrite.filter((r) => r.drift).length;
   info.textContent =
     toWrite.length + " produktów do zmiany" +
+    (newProds.length ? ", " + newProds.length + " NOWYCH produktów do założenia (z VAT)" : "") +
     (same ? ", " + same + " bez zmiany (spis = Glofox)" : "") +
     (missing.length ? ", " + missing.length + " nie ma w Glofoxie (pominę)" : "") +
     (drift ? ". ⚠ W " + drift + " pozycjach stan zmienił się od snapshotu (np. sprzedaż) — sprawdź kolumnę „Było”." : ".");
 
-  if (!toWrite.length) {
+  if (!toWrite.length && !newProds.length) {
     scroller.appendChild(el("p", "Nic do zapisania — spis zgadza się ze stanem w Glofoxie.", "padding:12px;margin:0"));
     foot.appendChild(btn("Zamknij", "#555", close));
     document.body.appendChild(root);
@@ -373,11 +406,18 @@
     );
   }
   renderTable();
+  if (newProds.length) {
+    box.insertBefore(
+      el("div", "Nowe produkty: " + newProds.map((n) => n.name + " — " + n.price + " zł, stan " + n.stock + ", VAT " + n.vatRate + "%").join("; "),
+        "font-size:12px;color:#0a5aa6"),
+      scroller,
+    );
+  }
 
   const status = el("span", "", "margin-right:auto;color:#444");
   foot.appendChild(status);
   const cancel = btn("Anuluj", "#555", close);
-  const go = btn("TAK, zaktualizuj " + toWrite.length + " produktów", "#0a7a2f", async () => {
+  const go = btn("TAK, zapisz (" + toWrite.length + " zmian" + (newProds.length ? ", " + newProds.length + " nowych" : "") + ")", "#0a7a2f", async () => {
     go.disabled = true;
     cancel.disabled = true;
     go.style.opacity = cancel.style.opacity = ".5";
@@ -402,6 +442,60 @@
         }
         done += 1;
       }
+      // Nowe produkty: duplikat? → upsert bez _id (kopia sąsiada) → assigned-taxes → kontrola price-breakdown.
+      const created = [];
+      if (newProds.length) {
+        const live2 = indexLive(await getJson(LIST_URL));
+        const taxesRes = await getJson(`https://app.glofox.com/2.2/branches/${auth.branchId}/taxes`);
+        const taxList = (taxesRes && taxesRes.taxes) || [];
+        const normN = (v) => String(v || "").toLowerCase().replace(/\s+/g, " ").trim();
+        for (const np of newProds) {
+          status.textContent = "Zakładam: " + np.name + "…";
+          try {
+            const dup = [...live2.values()].find(
+              (p) => (np.ean && String(p.name || "").indexOf(np.ean) >= 0) || normN(p.name) === normN(np.name),
+            );
+            if (dup) throw new Error("już istnieje w Glofoxie (" + dup.name + ") — pominięto");
+            const tax = taxList.find((t) => Number(t.rate) === Number(np.vatRate));
+            if (!tax) throw new Error("brak stawki VAT " + np.vatRate + "% w Glofoxie");
+            let nb = np.neighborProductId ? live2.get(np.neighborProductId) : null;
+            if (!nb) {
+              const w0 = normN(np.name).split(" ").filter((w) => !/^\d{8,14}$/.test(w))[0];
+              nb = [...live2.values()].find((p) => normN(p.name).indexOf(w0) >= 0) || [...live2.values()][0];
+            }
+            if (!nb) throw new Error("brak produktu wzorcowego");
+            const obj = JSON.parse(JSON.stringify(nb));
+            for (const k of ["_id", "created", "modified", "_expanded", "_categories"]) delete obj[k];
+            obj.name = np.name;
+            obj.description = np.name;
+            const pr = JSON.parse(JSON.stringify(nb.presentations[0]));
+            delete pr._id;
+            pr.id = Date.now();
+            pr.retail_price = np.price;
+            pr.stock = np.stock;
+            pr.wholesale_price = 0;
+            pr._toggle = true;
+            obj.presentations = [pr];
+            const resp = await postJson(UPSERT_URL, obj);
+            const newId = resp && resp.Product && resp.Product._id;
+            if (!newId) throw new Error("Glofox nie zwrócił _id nowego produktu");
+            await postRaw(`https://app.glofox.com/2.2/branches/${auth.branchId}/taxes/products/${newId}/assigned-taxes`, {
+              tax_ids: [tax.id],
+            });
+            // Kontrola VAT: jedyny wiarygodny odczyt to price-breakdown (/products/view ma zawsze puste taxIds).
+            const pb = await postRaw(`https://app.glofox.com/2.2/branches/${auth.branchId}/price-breakdown`, {
+              products: [{ service_type: "products", service_id: newId, price: np.price, discount_ids: [], unit_price: np.price, quantity: 1 }],
+            });
+            const applied = pb && pb.taxes && pb.taxes.products && pb.taxes.products[0] && pb.taxes.products[0].applied_taxes;
+            if (!applied || !applied.some((t) => Number(t.rate) === Number(np.vatRate))) {
+              throw new Error("produkt założony, ale VAT " + np.vatRate + "% NIE zapisał się — ustaw ręcznie");
+            }
+            created.push(np.name);
+          } catch (e) {
+            failed.push("NOWY " + np.name + ": " + (e && e.message ? e.message : e));
+          }
+        }
+      }
       // Kontrolny odczyt.
       const after = indexLive(await getJson(LIST_URL));
       const bad = [];
@@ -414,15 +508,18 @@
         }
       }
       scroller.textContent = "";
-      const ok = toWrite.length - failed.length - bad.length;
+      const stockFailed = failed.filter((x) => x.indexOf("NOWY ") !== 0).length;
+      const ok = toWrite.length - stockFailed - bad.length;
+      const allOk = ok === toWrite.length && created.length === newProds.length;
       scroller.appendChild(el("p",
-        "Zapisano i sprawdzono: " + ok + " z " + toWrite.length + " produktów.",
-        "padding:12px 12px 0;margin:0;font-weight:700;color:" + (ok === toWrite.length ? "#0a7a2f" : "#b00020")));
+        "Zapisano i sprawdzono: " + ok + " z " + toWrite.length + " produktów" +
+          (newProds.length ? "; nowych założonych z VAT: " + created.length + " z " + newProds.length : "") + ".",
+        "padding:12px 12px 0;margin:0;font-weight:700;color:" + (allOk ? "#0a7a2f" : "#b00020")));
       for (const line of failed.concat(bad)) {
         scroller.appendChild(el("p", "✗ " + line, "padding:2px 12px;margin:0;color:#b00020"));
       }
       status.textContent = "";
-      if (plan.batchId && ok > 0) rememberBatch(plan.batchId);
+      if (plan.batchId && (ok > 0 || created.length > 0)) rememberBatch(plan.batchId);
     } catch (e) {
       scroller.textContent = "";
       scroller.appendChild(el("p", "Błąd: " + (e && e.message ? e.message : e) +

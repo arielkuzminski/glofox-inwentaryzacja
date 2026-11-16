@@ -31,6 +31,50 @@ export interface StockUpdateFile {
   branchId?: string;
   snapshotSource: string;
   items: StockUpdateItem[];
+  /** Nowe produkty do założenia w Glofoxie (schemaVersion 2): upsert bez `_id` + VAT. */
+  newProducts?: NewProductItem[];
+}
+
+export type VatRate = 5 | 8 | 23;
+
+export interface NewProductItem {
+  /** Pełna nazwa w konwencji Glofoxa: `EAN NAZWA` (EAN tylko gdy jest). */
+  name: string;
+  ean?: string;
+  /** Cena sprzedaży brutto (retail_price) — wpisuje człowiek. */
+  price: number;
+  stock: number;
+  vatRate: VatRate;
+  /** Produkt, z którego bookmarklet skopiuje obiekt (kategorie itd.); gdy brak, dobierze sam. */
+  neighborProductId?: string;
+}
+
+export function validateNewProduct(p: NewProductItem): string[] {
+  const e: string[] = [];
+  if (!p.name || !p.name.trim()) e.push("brak nazwy");
+  if (!(typeof p.price === "number" && p.price > 0)) e.push("cena sprzedaży musi być > 0");
+  if (![5, 8, 23].includes(p.vatRate as number)) e.push("stawka VAT musi być 5, 8 albo 23");
+  if (!Number.isInteger(p.stock) || p.stock < 0) e.push("stan musi być liczbą całkowitą ≥ 0");
+  if (p.ean !== undefined && !/^\d{8,14}$/.test(p.ean)) e.push("EAN musi mieć 8–14 cyfr");
+  return e;
+}
+
+/** Dokleja poprawne nowe produkty do pliku; niepoprawne zwraca z listą błędów (nie trafiają do pliku). */
+export function withNewProducts(
+  file: StockUpdateFile,
+  products: NewProductItem[],
+): { file: StockUpdateFile; rejected: { product: NewProductItem; errors: string[] }[] } {
+  const good: NewProductItem[] = [];
+  const rejected: { product: NewProductItem; errors: string[] }[] = [];
+  for (const p of products) {
+    const errors = validateNewProduct(p);
+    if (errors.length) rejected.push({ product: p, errors });
+    else good.push(p);
+  }
+  return {
+    file: { ...file, schemaVersion: 2, newProducts: [...(file.newProducts ?? []), ...good] },
+    rejected,
+  };
 }
 
 export interface StockUpdateSkipped {
