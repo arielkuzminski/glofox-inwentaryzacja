@@ -67,3 +67,15 @@ describe.skipIf(!existsSync(pdf("SFD-FS-49.pdf")))("prawdziwy PDF: SFD FS-49", (
     expect(inv.warnings).toEqual([]);
   });
 });
+
+describe.skipIf(!existsSync(pdf("CCHBC-2424441187.pdf")))("prawdziwy PDF: Coca-Cola HBC 2424441187", () => {
+  it("daje 4 pozycje + 4 kaucje, netto 1 672,96, unitsPerPack, bez ostrzeżeń", async () => {
+    const inv = parseInvoiceText(await textOf(pdf("CCHBC-2424441187.pdf")));
+    expect(inv.lines).toHaveLength(4);
+    expect(inv.lines.map((l) => l.unitsPerPack)).toEqual([12, 12, 12, 6]);
+    expect(inv.deposits).toHaveLength(4);
+    expect(inv.totals.net).toBe(1672.96);
+    expect(inv.payable).toBe(2435.74);
+    expect(inv.warnings).toEqual([]);
+  });
+});
