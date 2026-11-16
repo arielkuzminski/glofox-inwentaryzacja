@@ -59,6 +59,12 @@ export function VatAuditView({ catalog }: { catalog: Product[] }) {
           — pobierz świeży snapshot (bookmarklet „Pobierz dane”), żeby je uzupełnić.
         </p>
       )}
+      {r.stale.length > 0 && (
+        <p>
+          <span className="pill warn">stawka z wcześniejszego snapshotu (vatStale): {r.stale.length}</span>{" "}
+          — ostatni snapshot nie miał dla nich danych o VAT; pobierz świeży, żeby je potwierdzić.
+        </p>
+      )}
       {r.exceptions.length > 0 && (
         <p className="muted" style={{ fontSize: 12 }}>
           Wyjątki bez VAT (kaucje), pominięte w audycie: {r.exceptions.length}.

@@ -10,7 +10,7 @@ function p(name: string, vat?: Partial<Pick<Product, "vatRate" | "vatName" | "va
 
 describe("auditVat", () => {
   it("pusty katalog", () => {
-    expect(auditVat([])).toEqual({ withoutVat: [], withVat: {}, unknown: [], exceptions: [] });
+    expect(auditVat([])).toEqual({ withoutVat: [], withVat: {}, unknown: [], exceptions: [], stale: [] });
   });
 
   it("liczy produkty po stawkach", () => {
@@ -50,5 +50,15 @@ describe("auditVat", () => {
 
   it("lista wyjątków jest stałą do rozszerzania", () => {
     expect(VAT_EXEMPT_NAMES).toEqual(["kaucja plastik", "kaucja puszka", "kaucja szklo"]);
+  });
+
+  it("stawki z wcześniejszego snapshotu (vatStale) są liczone normalnie, a dodatkowo wymienione w stale", () => {
+    const a = p("Stara", { vatRate: 23, vatName: "VAT 23%", vatStale: true });
+    const b = p("Świeża", { vatRate: 8, vatName: "VAT 8%" });
+    const c = p("Bez VAT stary", { vatRate: null, vatName: null, vatStale: true });
+    const r = auditVat([a, b, c]);
+    expect(r.withVat).toEqual({ 23: 1, 8: 1 });
+    expect(r.withoutVat.map((i) => i.productId)).toEqual([c.productId]);
+    expect(r.stale.map((i) => i.productId)).toEqual([a.productId, c.productId]);
   });
 });
