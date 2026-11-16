@@ -16,6 +16,18 @@
  * AUTH (potwierdzone): listview WYMAGA `Authorization: Bearer <jwt>` + nagłówków
  * x-glofox-*. Token i branch_id czytamy z localStorage/sessionStorage (JWT payload
  * → user.branch_id). Wzorzec z glofox-users-manager/glofox-bulk-task-creator.js.
+ *
+ * VAT (Etap 6A): po zrzucie produktów i sprzedaży skrypt woła dla każdego produktu
+ *   POST /2.2/branches/{branchId}/price-breakdown  (max 6 równolegle)
+ * i dopisuje do produktu `vatRate` (number|null) oraz `vatName` (string|null).
+ * null = produkt bez VAT (pusta lista applied_taxes) LUB błąd zapytania — błąd
+ * odróżnia `vatError: true`. /products/view NIE jest wiarygodny (puste taxIds) —
+ * nie używamy go. Gdy price-breakdown padnie dla WSZYSTKICH produktów, snapshot
+ * powstaje jak dotąd, bez pól VAT. Błąd VAT nigdy nie przerywa zrzutu.
+ *
+ * TEST (mock fetch, bez Glofoxa): src/bridge/__tests__/grabVat.test.ts.
+ * TEST RĘCZNY: odpal na app.glofox.com, w pobranym JSON sprawdź, że znane produkty
+ * mają vatRate 23 (lub 8/5/0), vatName "VAT 23%", a nikt nie ma vatError: true.
  */
 (async function glofoxGrab() {
   // listview działa jak infinity scroll → duży pageSize pobiera wszystko naraz.
@@ -177,6 +189,116 @@
     return res.json();
   }
 
+  // --- VAT przez price-breakdown (Etap 6A) ------------------------------
+  const VAT_CONCURRENCY = 6;
+
+  async function postJson(url, body) {
+    const res = await fetch(url, {
+      method: "POST",
+      credentials: "include",
+      headers: {
+        Authorization: `Bearer ${auth.token}`,
+        "x-glofox-branch-id": auth.branchId,
+        "x-glofox-source": "dashboard",
+        Accept: "application/json, text/plain, */*",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) throw new Error(`${url} → HTTP ${res.status}`);
+    return res.json();
+  }
+
+  function vatBody(p) {
+    const pres = p.presentations[0];
+    const retail = pres ? Number(pres.price) : 0;
+    const price = retail > 0 ? retail : 1; // cena 0 → stawka i tak zależy od produktu
+    return {
+      products: [
+        {
+          service_type: "products",
+          service_id: p.productId,
+          price,
+          discount_ids: [],
+          unit_price: price,
+          quantity: 1,
+        },
+      ],
+    };
+  }
+
+  // Jeden produkt → { vatRate, vatName } albo rzuca, gdy odpowiedź ma nieznany kształt.
+  async function fetchVat(p) {
+    const url = `https://app.glofox.com/2.2/branches/${auth.branchId}/price-breakdown`;
+    const raw = await postJson(url, vatBody(p));
+    const first = raw && raw.taxes && Array.isArray(raw.taxes.products) ? raw.taxes.products[0] : null;
+    if (!first || !Array.isArray(first.applied_taxes)) {
+      throw new Error("price-breakdown: nieoczekiwany kształt odpowiedzi");
+    }
+    const t = first.applied_taxes[0]; // pusta lista = produkt bez VAT
+    if (!t) return { vatRate: null, vatName: null };
+    const rate = Number(t.rate);
+    return {
+      vatRate: Number.isFinite(rate) ? rate : null,
+      vatName: t.name != null ? String(t.name) : null,
+    };
+  }
+
+  function showStatus(text) {
+    try {
+      let el = document.getElementById("glofox-grab-status");
+      if (!text) return void (el && el.remove());
+      if (!el) {
+        el = document.createElement("div");
+        el.id = "glofox-grab-status";
+        el.style.cssText =
+          "position:fixed;right:12px;bottom:12px;z-index:2147483647;padding:8px 12px;" +
+          "background:#111;color:#fff;font:13px sans-serif;border-radius:6px;opacity:.9";
+        document.body.appendChild(el);
+      }
+      el.textContent = text;
+    } catch {
+      /* status to dodatek — nigdy nie wywraca zrzutu */
+    }
+  }
+
+  // Dopisuje vatRate/vatName/vatError do produktów (w miejscu). Nigdy nie rzuca.
+  async function collectVat(products) {
+    try {
+      let next = 0;
+      let done = 0;
+      let failed = 0;
+      const results = new Array(products.length);
+      async function worker() {
+        while (next < products.length) {
+          const i = next++;
+          try {
+            results[i] = await fetchVat(products[i]);
+          } catch (e) {
+            failed += 1;
+            results[i] = { vatRate: null, vatName: null, vatError: true };
+            if (failed <= 3) console.warn("[glofox-grab] VAT:", products[i].name, e && e.message);
+          }
+          done += 1;
+          showStatus(`VAT: ${done}/${products.length}`);
+        }
+      }
+      showStatus(`VAT: 0/${products.length}`);
+      const n = Math.min(VAT_CONCURRENCY, products.length);
+      await Promise.all(Array.from({ length: n }, worker));
+      showStatus("");
+      if (products.length > 0 && failed === products.length) {
+        console.warn("[glofox-grab] VAT: price-breakdown padł dla wszystkich produktów — snapshot bez pól VAT.");
+        return;
+      }
+      products.forEach((p, i) => Object.assign(p, results[i]));
+      console.log(`[glofox-grab] VAT: ${products.length - failed}/${products.length} OK, błędów: ${failed}.`);
+    } catch (e) {
+      showStatus("");
+      console.warn("[glofox-grab] VAT pominięty:", e);
+    }
+  }
+
   function mapProducts(raw) {
     // Odpowiedź to goła tablica { Product: {...} } (potwierdzone 2026-06-30).
     const arr = Array.isArray(raw) ? raw : raw?.data ?? raw?.products ?? [];
@@ -266,6 +388,8 @@
 
     const salesRaw = await getJson(salesUrl());
     const sales = mapSales(salesRaw, buildNameIndex(products));
+
+    await collectVat(products); // best-effort; nie rzuca
 
     const snapshot = {
       schemaVersion: 1,
