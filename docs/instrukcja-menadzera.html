@@ -434,7 +434,9 @@
             Zakładka <strong>Dostawy</strong> → <strong>Import faktury dostawy</strong> →
             wskaż plik <strong>PDF</strong> (Trec/Bodypak, WK DZIK, SFD, Coca-Cola HBC).
             Panel czyta go u ciebie w przeglądarce. Numer, dostawca i data wypełnią się
-            same. Nowy układ albo awaria? Wklej pozycje jako <code>EAN;nazwa;ilość</code>.
+            same. Nowy układ albo awaria? Wklej pozycje jako <code>EAN;nazwa;ilość</code>
+            i wpisz numer faktury ręcznie. Pole <strong>Data</strong> to <strong>data przyjęcia
+            towaru</strong> — popraw je, jeśli towar przyjechał innego dnia.
           </p>
         </div>
       </div>
@@ -444,10 +446,13 @@
           <h3>Sprawdź tabelę</h3>
           <p>
             <strong>dopasowano</strong> — wchodzi do dostawy. <strong>do potwierdzenia</strong> —
-            sprawdź podpowiedź i kliknij <strong>potwierdź</strong> albo wybierz inny produkt.
+            sprawdź podpowiedź i kliknij <strong>potwierdź</strong> albo wybierz inny produkt
+            (tak samo karton, zgrzewka i wiele pasujących wariantów).
             <strong>nowy produkt</strong> — nie ma go w katalogu (patrz niżej).
-            Pomarańczowe ostrzeżenie nad tabelą (suma ≠ faktura, „nierozpoznany wiersz”,
-            kaucje) znaczy, że czegoś nie odczytano — porównaj z fakturą, zanim zapiszesz.
+            Pomarańczowa ramka nad tabelą (suma ≠ faktura, „nierozpoznany wiersz”, kaucje)
+            znaczy, że czegoś nie odczytano. <strong>Zapis jest wtedy zablokowany</strong>,
+            dopóki nie porównasz z fakturą i nie zaznaczysz „rozumiem, zapisz mimo to”.
+            Ta sama faktura drugi raz też wymaga zaznaczenia („tak, wpisz drugi raz”).
           </p>
         </div>
       </div>
@@ -458,7 +463,8 @@
           <p>
             Gdy panel nie zna liczby sztuk w opakowaniu, wpisz ją w polu
             <strong>szt/opak.</strong> (np. karton shotów = 20). Panel <strong>sam nie zgaduje</strong> —
-            bez tej liczby wiersz nie wejdzie do dostawy.
+            bez tej liczby wiersz nie wejdzie do dostawy. Wpisanie liczby nie potwierdza
+            dopasowania — kliknij jeszcze <strong>potwierdź</strong>.
           </p>
         </div>
       </div>
@@ -489,10 +495,17 @@
 
     <div class="note warn">
       <p>
-        <strong>Drugi zapis tego samego pliku</strong> w tej przeglądarce wywoła
-        ostrzeżenie „ta partia była już zapisana” — stany urosłyby dwa razy.
-        Kliknij <strong>OK</strong> (przerwij). Anuluj tylko wtedy, gdy pierwszy zapis
-        naprawdę się nie udał.
+        <strong>Ten sam plik drugi raz</strong> (po udanym zapisie) wywoła pytanie
+        „ta partia była już w całości zapisana” — kliknij <strong>OK</strong> (przerwij).
+        Gdy poprzedni zapis przerwał się w połowie, ponowne wczytanie pliku zapisze
+        <strong>tylko brakujące</strong> wiersze („już zapisane wcześniej” zostaną pominięte).
+      </p>
+    </div>
+    <div class="note">
+      <p>
+        Zgubiłeś plik? W <strong>Historii dostaw</strong> kliknij
+        <strong>Pobierz plik aktualizacji dla faktury …</strong> — odtworzy go z ewidencji
+        z tym samym identyfikatorem partii.
       </p>
     </div>
     <div class="note">
@@ -565,8 +578,9 @@
         <div>
           <h3>„Nierozpoznany wiersz” albo suma ≠ suma faktury</h3>
           <p>
-            Części pozycji nie odczytano. Nie zapisuj na ślepo — dopisz brakującą
-            pozycję przez CSV albo ręcznie.
+            Części pozycji nie odczytano; zapis jest zablokowany do zaznaczenia „rozumiem,
+            zapisz mimo to”. Nie zapisuj na ślepo — dopisz brakującą pozycję przez CSV albo
+            ręcznie.
           </p>
         </div>
       </div>

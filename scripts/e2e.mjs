@@ -205,6 +205,7 @@ async function deliveryFlow() {
     assert.match((await form.textContent()) ?? "", /gotowy do założenia/, "nowy produkt powinien być gotowy");
     log("dostawa: nowy produkt — cena 4,50 zł, VAT 23%");
 
+    await p.getByLabel("Numer faktury").fill("TEST-A1");
     await p.getByRole("button", { name: /^Zapisz dostawę \(1 poz\., 6 szt, nowych: 1\)/ }).click();
     const panel = p.getByTestId("delivery-update-panel");
     await panel.waitFor();
@@ -234,6 +235,28 @@ async function deliveryFlow() {
       "nowy produkt w pliku: cena/VAT/stan",
     );
     log("dostawa: plik aktualizacji ma delta=6 i batchId:", file.suggestedFilename());
+
+    // Historia dostaw odtwarza plik aktualizacji z ledgera (to samo batchId co oryginał).
+    const [again] = await Promise.all([
+      p.waitForEvent("download"),
+      p.getByRole("button", { name: "Pobierz plik aktualizacji dla faktury TEST-A1" }).click(),
+    ]);
+    const againPath = resolve(OUT, "odtworzony-" + again.suggestedFilename());
+    await again.saveAs(againPath);
+    const replay = JSON.parse(readFileSync(againPath, "utf8"));
+    assert.equal(replay.batchId, plan.batchId, "odtworzony plik musi mieć to samo batchId");
+    log("dostawa: plik odtworzony z historii ma to samo batchId");
+
+    // Ta sama faktura drugi raz: ostrzeżenie i zablokowany zapis do świadomego potwierdzenia.
+    await p.getByLabel("Pozycje faktury").fill("5000112679540;Woda Kropla Beskidu 0.75L [k];1");
+    await p.getByRole("button", { name: "Wczytaj pozycje" }).click();
+    await p.getByLabel("Numer faktury").fill("TEST-A1");
+    await p.getByTestId("duplicate-invoice").waitFor();
+    const zapisz = p.getByRole("button", { name: /^Zapisz dostawę/ });
+    assert.equal(await zapisz.isDisabled(), true, "zapis tej samej faktury musi być zablokowany");
+    await p.getByLabel("Wpisz drugi raz tę fakturę").check();
+    assert.equal(await zapisz.isDisabled(), false, "po potwierdzeniu zapis ma być możliwy");
+    log("dostawa: ta sama faktura drugi raz — blokada i odblokowanie checkboxem");
   } finally {
     await ctx.close();
   }

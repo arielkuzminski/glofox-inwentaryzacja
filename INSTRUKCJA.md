@@ -70,7 +70,7 @@ snapshot, spis — jedno po drugim, bez przerw.**
    Snapshot jej nie widzi, półka widzi → wyjdzie fałszywa **nadwyżka**.
 3. **Dostawa zapisana tylko w jednym miejscu.** Tylko w panelu (bez bookmarkletu
    „Glofox ← stany”) albo tylko ręcznie w Glofoxie → rozbieżność księgowa skacze bez
-   powodu. Po imporcie faktury zawsze dociągnij stany do Glofoxa (część D, krok 8).
+   powodu. Po imporcie faktury zawsze dociągnij stany do Glofoxa (część D, krok 11).
 4. **Wpisywanie zer w niepoliczone pozycje.** Niepoliczona pozycja ma manko „—", i tak
    ma zostać. Zero znaczy „policzyłem i nie ma ani jednej sztuki”.
 5. **Ręczne poprawianie znaku w pliku dla sieci.** U nas manko **dodatnie** = brakuje;
@@ -168,59 +168,80 @@ przejście: faktura → tabela dopasowań → zapis w panelu → zapis w Glofoxi
 3. **Wczytaj fakturę.** Wskaż plik **PDF** od dostawcy (pole „Plik z pozycjami”). Panel
    czyta go u ciebie w przeglądarce (nic nie wysyła) i rozpoznaje dostawcę po
    sprzedawcy z faktury. Obsługiwane układy: **Trec / Bodypak**, **WK DZIK**,
-   **SFD (Allnutrition)**, **Coca-Cola HBC**. Numer faktury, dostawca i data wypełnią
-   się same — możesz je poprawić.
+   **SFD (Allnutrition)**, **Coca-Cola HBC**. Numer faktury i dostawca wypełnią się same.
    > **Nieznany układ faktury?** Panel napisze to wprost i niczego nie zgaduje. Wklej
    > wtedy pozycje w pole „Pozycje faktury” jako tekst `EAN;nazwa;ilość` (EAN może być
    > pusty), jedna pozycja w linii, i kliknij **Wczytaj pozycje** — albo wskaż plik
-   > `.csv`/`.txt` z takimi liniami.
+   > `.csv`/`.txt` z takimi liniami. Numer faktury wpisz wtedy ręcznie.
    > **Faktura korygująca** (korekta, „FK”, ujemne ilości) jest odrzucana komunikatem
    > „To jest faktura korygująca — import jej nie obsługuje”. Korektę popraw ręcznie
    > w Glofoxie.
-4. **Przejrzyj ostrzeżenia.** Nad tabelą, na pomarańczowo, panel wypisuje wszystko, co
-   się nie zgadza: suma pozycji ≠ suma faktury, „nierozpoznany wiersz”, kaucje
-   niezgodne z ilością towaru, ilość × cena ≠ wartość pozycji. Każde takie ostrzeżenie
-   to powód, żeby **porównać tabelę z papierową fakturą, zanim cokolwiek zapiszesz** —
-   mógł zginąć albo zdublować się towar.
-5. **Tabela dopasowań.** Każda pozycja z faktury dostaje status:
+4. **Sprawdź datę.** Pole **Data** to **data przyjęcia towaru** (nie data faktury) —
+   panel podstawia datę z faktury, popraw ją, jeśli towar przyjechał innego dnia.
+   Bez poprawnej daty (RRRR-MM-DD) dostawy nie da się zapisać. Jeśli data jest **sprzed
+   ostatniego snapshotu**, panel ostrzeże: taka dostawa nie wejdzie do rozbieżności
+   księgowej, bo stan ze snapshotu już ją zawiera.
+5. **Przejrzyj ostrzeżenia parsera.** Gdy faktura nie zgadza się sama ze sobą (suma
+   pozycji ≠ suma faktury, „nierozpoznany wiersz”, kaucje niezgodne z towarem, ilość ×
+   cena ≠ wartość), nad tabelą pojawia się pomarańczowa ramka **„Parser faktury zgłosił
+   ostrzeżenia”**. **Przycisk „Zapisz dostawę” jest wtedy zablokowany**, dopóki nie
+   porównasz tabeli z papierową fakturą i nie zaznaczysz **„rozumiem, zapisz mimo to”**.
+   To nie formalność — ostrzeżenie zwykle znaczy, że jakaś pozycja zginęła albo się
+   zdublowała.
+6. **Ta sama faktura drugi raz.** Jeśli numer faktury (i dostawca) już jest w ewidencji,
+   panel pisze „Ta faktura była już wpisana dnia …; wpisać drugi raz?”. Zapis jest
+   zablokowany, dopóki nie zaznaczysz **„tak, wpisz drugi raz”**. Zaznacz to tylko, gdy
+   pierwszy wpis był pomyłką, którą już cofnąłeś.
+7. **Tabela dopasowań.** Każda pozycja z faktury dostaje status:
 
    | Status | Co znaczy | Co robisz |
    |--------|-----------|-----------|
    | **dopasowano** | EAN albo nazwa pasują do jednego produktu z pewnością | nic — wchodzi do dostawy |
-   | **do potwierdzenia** | panel podpowiada produkt, ale nie jest pewny | sprawdź i kliknij **potwierdź** albo wybierz inny z listy (**szukaj w katalogu**) |
+   | **do potwierdzenia** | panel podpowiada produkt, ale nie jest pewny (też gdy pasuje kilka wariantów, albo to karton/zgrzewka) | sprawdź podpowiedź i kliknij **potwierdź** albo wybierz inny produkt z listy (**szukaj w katalogu**) |
    | **nowy produkt** | nie ma go w katalogu | wypełnij cenę i VAT — patrz „Nowe produkty” niżej |
    | **pominięty** | sam wyłączyłeś pozycję | **przywróć**, jeśli to pomyłka |
 
-   Przyciski przy wierszu: **potwierdź**, **pomiń**, **przywróć**, **nowy**. Dopasowanie
-   zmieniasz listą rozwijaną w wierszu.
-6. **Opakowania zbiorcze (karton, zgrzewka).** Gdy faktura liczy w kartonach albo
-   zgrzewkach, a panel nie zna liczby sztuk w środku, wiersz ma pole **„szt/opak.”**. Wpisz, ile sztuk jest w jednym
-   opakowaniu (np. karton shotów = 20, zgrzewka wody 0,85 l = 6) — panel pokaże
-   `1 × 20 = 20`. **Panel sam nigdy nie zgaduje przelicznika**, a dopóki go nie podasz,
-   wiersz nie wejdzie do dostawy. Podpowiedź: ile sztuk w opakowaniu, widać zwykle w
-   wykazie kaucji na dole faktury.
-7. **„Zapisz dostawę (N poz., M szt)”.** Do ewidencji panelu trafiają tylko wiersze
+   Przyciski przy wierszu: **potwierdź**, **pomiń**, **przywróć**, **nowy**.
+8. **Opakowania zbiorcze (karton, zgrzewka).** Gdy panel nie zna liczby sztuk w opakowaniu,
+   wiersz ma pole **„szt/opak.”**. Wpisz, ile sztuk jest w jednym opakowaniu (np. karton
+   shotów = 20, zgrzewka wody 0,85 l = 6) — panel pokaże `1 × 20 = 20`. **Panel sam
+   nigdy nie zgaduje przelicznika.** Uwaga: wpisanie mnożnika **nie potwierdza**
+   dopasowania — wiersz nadal czeka na osobne **potwierdź**. Podpowiedź: ile sztuk w
+   opakowaniu, widać zwykle w wykazie kaucji na dole faktury.
+9. **„Zapisz dostawę (N poz., M szt)”.** Do ewidencji panelu trafiają tylko wiersze
    **dopasowano** — z datą, numerem faktury i dostawcą. Jeśli faktura (SFD) podaje partie
    z datami ważności, panel dopisuje je od razu do zakładki **Daty ważności**.
-8. **Panel „Aktualizacja stanu w Glofox po dostawie”** pojawia się pod tabelą:
-   **Było** (ze snapshotu) → **Dostawa** → **Będzie**. Kliknij
-   **„Pobierz plik aktualizacji”**.
-9. **Wpisz stany do Glofoxa bookmarkletem „Glofox ← stany”.** (Przeciągasz go raz na
-   pasek zakładek — przycisk jest w zakładce **Pobierz dane**, panel „Zapis stanów do
-   Glofox”.) Potem:
-   1. Zaloguj się na **app.glofox.com** jako ADMIN, wejdź w **Store**.
-   2. Kliknij zakładkę **„Glofox ← stany”** i wskaż pobrany plik.
-   3. Okno pokaże **„Było (Glofox teraz)”**, **„Będzie”** i **różnicę** dla każdego
-      produktu. **„Było” to stan na żywo z Glofoxa**, a nie ze snapshotu — dostawa jest
-      dodawana do tego, co jest w systemie w tej chwili, więc sprzedaż, która
-      zdarzyła się po snapshocie, niczego nie psuje.
-   4. Sprawdź i kliknij **TAK, zapisz**. Po zapisie bookmarklet czyta stany jeszcze raz
-      i pisze „Zapisano i sprawdzono: N z N”. Czerwone ✗ znaczy, że coś się nie zapisało
-      — odśwież listę w Glofoxie i sprawdź ten produkt.
-   5. **Ochrona przed podwójnym zapisem.** Ten sam plik zapisany drugi raz w tej samej
-      przeglądarce wywoła ostrzeżenie („ta partia była już zapisana”) — stany urosłyby
-      dwukrotnie. **OK = przerwij** (zalecane). Anuluj zapisuje mimo to; rób tak tylko
-      wtedy, gdy pierwszy zapis naprawdę się nie udał.
+10. **Panel „Aktualizacja stanu w Glofox po dostawie”** pojawia się pod tabelą:
+    **Było** (ze snapshotu) → **Dostawa** → **Będzie**. Kliknij
+    **„Pobierz plik aktualizacji”**.
+11. **Wpisz stany do Glofoxa bookmarkletem „Glofox ← stany”.** (Przeciągasz go raz na
+    pasek zakładek — przycisk jest w zakładce **Pobierz dane**, panel „Zapis stanów do
+    Glofox”.) Potem:
+    1. Zaloguj się na **app.glofox.com** jako ADMIN, wejdź w **Store**.
+    2. Kliknij zakładkę **„Glofox ← stany”** i wskaż pobrany plik.
+    3. Okno pokaże **„Było (Glofox teraz)”**, **„Będzie”** i **różnicę** dla każdego
+       produktu. **„Było” to stan na żywo z Glofoxa**, a nie ze snapshotu — dostawa jest
+       dodawana do tego, co jest w systemie w tej chwili, a stan każdego produktu jest
+       czytany jeszcze raz tuż przed jego zapisem. Sprzedaż, która zdarzyła się po
+       snapshocie, niczego nie psuje.
+    4. Sprawdź i kliknij **TAK, zapisz**. Po zapisie bookmarklet czyta stany jeszcze raz
+       i pisze „Zapisano i sprawdzono: N z N”. Czerwone ✗ znaczy, że coś się nie zapisało
+       — odśwież listę w Glofoxie i sprawdź ten produkt.
+    5. **Ochrona przed podwójnym zapisem** (działa w tej samej przeglądarce):
+       - Ten sam plik wczytany **po pełnym, udanym zapisie** wywoła pytanie „ta partia była
+         już w całości zapisana”. **OK = przerwij** (zalecane) — nic się nie zapisze.
+         **Anuluj** zapisuje mimo to i dołoży dostawę drugi raz.
+       - Jeśli zapis **został przerwany w połowie** (błąd, zamknięta karta), partia zostaje
+         „w toku”. Ponowne wczytanie tego samego pliku **pominie wiersze już zapisane** (zobaczysz
+         „Wiersze już zapisane wcześniej (pominę…)”) i dopisze tylko brakujące. Przycisk
+         **„Zapisz mimo to całość”** dokłada wszystko od nowa — używaj go tylko świadomie.
+       - Pod wynikiem zobaczysz osobno **„Pominięto (już zapisane wcześniej)”** oraz
+         **„Pominięte jako duplikat”** (nowy produkt, który już istnieje w Glofoxie).
+
+> **Zgubiłeś plik aktualizacji?** W zakładce **Dostawy**, w **Historii dostaw**, jest przycisk
+> **„Pobierz plik aktualizacji dla faktury …”** — odtwarza plik z ewidencji panelu, z tym
+> samym identyfikatorem partii co oryginał (więc bookmarklet nie zapisze go drugi raz bez
+> pytania). Plik nie uwzględnia cofnięć ani nowych produktów.
 
 > **Pomyłka w panelu?** W historii dostaw kliknij **„cofnij”** — dopisze korektę (−ilość)
 > i poprawi rozbieżność księgową. Nic nie znika z ewidencji (ślad audytu zostaje); korekty
@@ -440,8 +461,14 @@ z `backups/` — panel **scali** go z bieżącym stanem (nic nie przepadnie).
 - **W panelu aktualizacji „Pominięto: … (produktu nie ma w katalogu (snapshot))”** →
   snapshot jest starszy niż produkt. Pobierz świeży snapshot, zaimportuj go i dopiero wtedy
   zapisuj stany. Dostawa dla pominiętej pozycji nie pójdzie do Glofoxa.
-- **Bookmarklet „Glofox ← stany” ostrzega „ta partia była już zapisana”** → ten plik
-  już wpisałeś. Przerwij (OK), chyba że pierwszy zapis nie przeszedł.
+- **Bookmarklet pyta „ta partia była już w całości zapisana”** → ten plik już wpisałeś.
+  Kliknij **OK (przerwij)**. Anuluj tylko wtedy, gdy pierwszy zapis naprawdę nie przeszedł.
+- **Bookmarklet pokazuje „Wiersze już zapisane wcześniej (pominę…)”** → poprzedni zapis tego
+  pliku został przerwany w połowie. To normalne: zapisze się tylko to, czego brakowało.
+- **Panel: „Zapisz dostawę” jest szary** → sprawdź: (a) data przyjęcia jest poprawna,
+  (b) są wiersze „dopasowano” albo nowe produkty z ceną i VAT, (c) nie ma niezaznaczonego
+  „rozumiem, zapisz mimo to” (ostrzeżenia parsera) ani „tak, wpisz drugi raz” (faktura
+  już wpisana).
 - **Bookmarklet pisze „stan zmienił się od snapshotu”** (⚠ przy pozycji) → ktoś sprzedał
   towar po pobraniu snapshotu. Dla dostaw to nic złego — dostawa dodaje się do stanu na
   żywo. Dla zapisu ze spisu sprawdź kolumnę „Było”.
