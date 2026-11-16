@@ -165,35 +165,43 @@ przejście: faktura → tabela dopasowań → zapis w panelu → zapis w Glofoxi
 1. **Pobierz świeży snapshot** i zaimportuj go (części B i C). Bez katalogu panel nie ma
    do czego dopasować pozycji z faktury.
 2. Zakładka **Dostawy** → sekcja **„Import faktury dostawy”**.
-3. **Wczytaj fakturę.** Wskaż plik **PDF** od dostawcy. Panel czyta go u ciebie w
-   przeglądarce (nic nie wysyła) i rozpoznaje dostawcę po sprzedawcy z faktury.
-   Obsługiwane układy: **Trec / Bodypak**, **WK DZIK**, **SFD (Allnutrition)**.
-   Numer faktury, dostawca i data wypełnią się same — możesz je poprawić.
+3. **Wczytaj fakturę.** Wskaż plik **PDF** od dostawcy (pole „Plik z pozycjami”). Panel
+   czyta go u ciebie w przeglądarce (nic nie wysyła) i rozpoznaje dostawcę po
+   sprzedawcy z faktury. Obsługiwane układy: **Trec / Bodypak**, **WK DZIK**,
+   **SFD (Allnutrition)**, **Coca-Cola HBC**. Numer faktury, dostawca i data wypełnią
+   się same — możesz je poprawić.
    > **Nieznany układ faktury?** Panel napisze to wprost i niczego nie zgaduje. Wklej
-   > wtedy pozycje jako tekst `EAN;nazwa;ilość` (EAN może być pusty), jedna pozycja
-   > w linii — albo wskaż plik `.csv`/`.txt` z takimi liniami.
-4. **Przejrzyj ostrzeżenia parsera.** Jeśli suma pozycji nie zgadza się z sumą na
-   fakturze albo jakiegoś wiersza nie dało się odczytać („nierozpoznany wiersz”),
-   panel pokaże to nad tabelą. Wtedy sprawdź fakturę — mógł zginąć towar.
+   > wtedy pozycje w pole „Pozycje faktury” jako tekst `EAN;nazwa;ilość` (EAN może być
+   > pusty), jedna pozycja w linii, i kliknij **Wczytaj pozycje** — albo wskaż plik
+   > `.csv`/`.txt` z takimi liniami.
+   > **Faktura korygująca** (korekta, „FK”, ujemne ilości) jest odrzucana komunikatem
+   > „To jest faktura korygująca — import jej nie obsługuje”. Korektę popraw ręcznie
+   > w Glofoxie.
+4. **Przejrzyj ostrzeżenia.** Nad tabelą, na pomarańczowo, panel wypisuje wszystko, co
+   się nie zgadza: suma pozycji ≠ suma faktury, „nierozpoznany wiersz”, kaucje
+   niezgodne z ilością towaru, ilość × cena ≠ wartość pozycji. Każde takie ostrzeżenie
+   to powód, żeby **porównać tabelę z papierową fakturą, zanim cokolwiek zapiszesz** —
+   mógł zginąć albo zdublować się towar.
 5. **Tabela dopasowań.** Każda pozycja z faktury dostaje status:
 
    | Status | Co znaczy | Co robisz |
    |--------|-----------|-----------|
    | **dopasowano** | EAN albo nazwa pasują do jednego produktu z pewnością | nic — wchodzi do dostawy |
    | **do potwierdzenia** | panel podpowiada produkt, ale nie jest pewny | sprawdź i kliknij **potwierdź** albo wybierz inny z listy (**szukaj w katalogu**) |
-   | **nowy produkt** | nie ma go w katalogu | **nie wchodzi** do dostawy — patrz „Nowe produkty” niżej |
+   | **nowy produkt** | nie ma go w katalogu | wypełnij cenę i VAT — patrz „Nowe produkty” niżej |
    | **pominięty** | sam wyłączyłeś pozycję | **przywróć**, jeśli to pomyłka |
 
    Przyciski przy wierszu: **potwierdź**, **pomiń**, **przywróć**, **nowy**. Dopasowanie
    zmieniasz listą rozwijaną w wierszu.
 6. **Opakowania zbiorcze (karton, zgrzewka).** Gdy faktura liczy w kartonach albo
-   zgrzewkach, wiersz ma pole **„szt/opak.”**. Wpisz, ile sztuk jest w jednym
+   zgrzewkach, a panel nie zna liczby sztuk w środku, wiersz ma pole **„szt/opak.”**. Wpisz, ile sztuk jest w jednym
    opakowaniu (np. karton shotów = 20, zgrzewka wody 0,85 l = 6) — panel pokaże
    `1 × 20 = 20`. **Panel sam nigdy nie zgaduje przelicznika**, a dopóki go nie podasz,
    wiersz nie wejdzie do dostawy. Podpowiedź: ile sztuk w opakowaniu, widać zwykle w
    wykazie kaucji na dole faktury.
-7. **„Zapisz dostawę (N poz., M szt)”.** Zapisują się tylko wiersze **dopasowano**.
-   Dostawy lądują w ewidencji panelu z datą, numerem faktury i dostawcą.
+7. **„Zapisz dostawę (N poz., M szt)”.** Do ewidencji panelu trafiają tylko wiersze
+   **dopasowano** — z datą, numerem faktury i dostawcą. Jeśli faktura (SFD) podaje partie
+   z datami ważności, panel dopisuje je od razu do zakładki **Daty ważności**.
 8. **Panel „Aktualizacja stanu w Glofox po dostawie”** pojawia się pod tabelą:
    **Było** (ze snapshotu) → **Dostawa** → **Będzie**. Kliknij
    **„Pobierz plik aktualizacji”**.
@@ -225,17 +233,26 @@ przejście: faktura → tabela dopasowań → zapis w panelu → zapis w Glofoxi
 
 #### Nowe produkty (pozycje „nowy produkt”)
 
-Pozycja, której nie ma w katalogu, **nie wchodzi** do dostawy ani do pliku aktualizacji.
-Załóż ją w Glofoxie **z poprawną stawką VAT** (5 / 8 / 23 % wg faktury), a potem pobierz
-**nowy snapshot** i zaimportuj fakturę jeszcze raz — tym razem produkt będzie się
-dopasowywał. Pamiętaj: **VAT nie zapisuje się razem z produktem** (zwykły zapis
-produktu ignoruje podatek) — w Glofoxie trzeba go ustawić osobno, a kontrolę robi
-raport „Audyt VAT” (niżej).
+Towar, którego nie ma w katalogu, możesz założyć w Glofoxie **od razu z tej samej
+faktury**:
 
-> Bookmarklet „Glofox ← stany” potrafi sam założyć nowy produkt z VAT (kopiuje
-> sąsiada z kategorii, ustawia stawkę osobnym zapytaniem i **sprawdza** ją po zapisie),
-> jeśli plik aktualizacji zawiera sekcję nowych produktów. Panel na razie takiego
-> pliku sam nie przygotowuje.
+1. W wierszu kliknij **nowy** (albo zostaw status „nowy produkt”). Pod wierszem pojawi
+   się formularz: **nazwa** (zwykle `EAN NAZWA`, jeśli faktura ma EAN), **cena sprzedaży**
+   i **VAT** (5 / 8 / 23 %). Cenę wpisujesz sam — faktura zawiera cenę zakupu, nie
+   sprzedaży. Stan początkowy to ilość z faktury.
+2. Jeśli panel znajdzie w katalogu podobną nazwę lub ten sam EAN, ostrzeże o możliwym
+   **duplikacie** — zaznacz „to na pewno nowy produkt” dopiero, gdy sprawdziłeś.
+3. Wiersz jest „gotowy do założenia”, gdy ma cenę i VAT. **Zapisz dostawę** wstawia go do
+   pliku aktualizacji (w panelu „Nowe produkty (zostaną założone w Glofoxie)”).
+4. Bookmarklet **„Glofox ← stany”** założy produkt w Glofoxie: skopiuje sąsiedni produkt
+   z tej samej kategorii, ustawi stan i cenę, **potem osobnym zapytaniem ustawi VAT** i na
+   końcu **sprawdzi, że VAT się zapisał**. Zwykły zapis produktu ignoruje podatek —
+   dlatego bez tego kroku produkt miałby „brak VAT”. Jeśli produkt już istnieje w Glofoxie
+   (ten sam EAN albo nazwa), bookmarklet go **pominie**.
+5. Nowy produkt **nie trafia do ewidencji dostaw w panelu od razu** — nie ma go jeszcze
+   w katalogu. Po założeniu pobierz **świeży snapshot**; stan wejdzie zwykłą drogą.
+6. Na koniec zajrzyj do raportu **Audyt VAT** — nowy produkt nie może być na liście
+   „Produkty bez VAT”.
 
 ### Podgląd sprzedaży (opcjonalnie)
 - Zakładka **Sprzedaż**: ile sztuk i za ile zeszło per produkt oraz **per sprzedawca**
@@ -408,8 +425,10 @@ z `backups/` — panel **scali** go z bieżącym stanem (nic nie przepadnie).
   panel scala pracę z obu komputerów (część E5).
 - **Nie widzę przycisku „Wybierz folder danych"** → jesteś w Firefoksie/Safari. Wejdź
   w Chrome lub Edge, albo pracuj na eksporcie/imporcie JSON.
+- **„To jest faktura korygująca — import jej nie obsługuje”** → korekta (albo ujemne
+  ilości na fakturze) nie może wejść jako dostawa. Popraw stany ręcznie w Glofoxie.
 - **„Nieznany układ faktury”** → panel nie rozpoznał dostawcy (obsługuje Trec/Bodypak,
-  WK DZIK, SFD). Nie próbuje zgadywać. Wklej pozycje jako `EAN;nazwa;ilość` (jedna w linii,
+  WK DZIK, SFD, Coca-Cola HBC). Nie próbuje zgadywać. Wklej pozycje jako `EAN;nazwa;ilość` (jedna w linii,
   EAN może być pusty) i zaimportuj jak zwykłą fakturę. Nowy układ można dodać — wyślij
   fakturę razem z oczekiwanymi sumami.
 - **„Nierozpoznany wiersz” / suma pozycji ≠ suma faktury** → parser nie odczytał części

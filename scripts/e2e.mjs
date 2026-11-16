@@ -195,13 +195,25 @@ async function deliveryFlow() {
     );
     log("dostawa: tabela — 1 dopasowany, 1 nieznany");
 
-    await p.getByRole("button", { name: /^Zapisz dostawę \(1 poz\., 6 szt\)/ }).click();
+    // Nowy produkt z faktury: status „nowy produkt” + cena i VAT → „gotowy do założenia”.
+    const nowy = rows.nth(1).getByRole("button", { name: "nowy", exact: true });
+    if (await nowy.count()) await nowy.click();
+    const form = p.getByTestId("new-product-form");
+    await form.waitFor();
+    await p.getByLabel("Cena sprzedaży 2").fill("4.50");
+    await p.getByLabel("Stawka VAT 2").selectOption("23");
+    assert.match((await form.textContent()) ?? "", /gotowy do założenia/, "nowy produkt powinien być gotowy");
+    log("dostawa: nowy produkt — cena 4,50 zł, VAT 23%");
+
+    await p.getByRole("button", { name: /^Zapisz dostawę \(1 poz\., 6 szt, nowych: 1\)/ }).click();
     const panel = p.getByTestId("delivery-update-panel");
     await panel.waitFor();
     const txt = ((await panel.textContent()) ?? "").replace(/\s+/g, " ");
     assert.match(txt, /Woda Kropla Beskidu 0\.75L \[k\]/, "panel aktualizacji bez produktu");
     assert.match(txt, /39\s*\+6\s*45/, `panel powinien pokazać Było 39 → +6 → Będzie 45, było: ${txt}`);
     log("dostawa: panel aktualizacji pokazuje 39 → +6 → 45");
+    const nowe = ((await p.getByTestId("new-products-table").textContent()) ?? "").replace(/\s+/g, " ");
+    assert.match(nowe, /Zupełnie Nowy Produkt Testowy.*4\.50 zł.*23%.*2/, `tabela nowych produktów: ${nowe}`);
 
     const [file] = await Promise.all([
       p.waitForEvent("download"),
@@ -215,6 +227,12 @@ async function deliveryFlow() {
     assert.equal(plan.items.length, 1);
     assert.equal(plan.items[0].delta, 6, "plik aktualizacji: delta ≠ 6");
     assert.ok(plan.batchId, "plik aktualizacji bez batchId (ochrona przed podwójnym zapisem)");
+    assert.equal(plan.newProducts?.length, 1, "plik aktualizacji powinien mieć 1 nowy produkt");
+    assert.deepEqual(
+      [plan.newProducts[0].price, plan.newProducts[0].vatRate, plan.newProducts[0].stock],
+      [4.5, 23, 2],
+      "nowy produkt w pliku: cena/VAT/stan",
+    );
     log("dostawa: plik aktualizacji ma delta=6 i batchId:", file.suggestedFilename());
   } finally {
     await ctx.close();

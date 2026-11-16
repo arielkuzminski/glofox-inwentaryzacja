@@ -432,8 +432,9 @@
           <h3>Wczytaj fakturę</h3>
           <p>
             Zakładka <strong>Dostawy</strong> → <strong>Import faktury dostawy</strong> →
-            wskaż plik <strong>PDF</strong>. Panel czyta go u ciebie w przeglądarce.
-            Numer, dostawca i data wypełnią się same.
+            wskaż plik <strong>PDF</strong> (Trec/Bodypak, WK DZIK, SFD, Coca-Cola HBC).
+            Panel czyta go u ciebie w przeglądarce. Numer, dostawca i data wypełnią się
+            same. Nowy układ albo awaria? Wklej pozycje jako <code>EAN;nazwa;ilość</code>.
           </p>
         </div>
       </div>
@@ -444,9 +445,9 @@
           <p>
             <strong>dopasowano</strong> — wchodzi do dostawy. <strong>do potwierdzenia</strong> —
             sprawdź podpowiedź i kliknij <strong>potwierdź</strong> albo wybierz inny produkt.
-            <strong>nowy produkt</strong> — nie ma go w katalogu, nie wejdzie do dostawy.
-            Ostrzeżenie o sumie albo o „nierozpoznanym wierszu” znaczy, że czegoś nie
-            odczytano — porównaj z fakturą.
+            <strong>nowy produkt</strong> — nie ma go w katalogu (patrz niżej).
+            Pomarańczowe ostrzeżenie nad tabelą (suma ≠ faktura, „nierozpoznany wiersz”,
+            kaucje) znaczy, że czegoś nie odczytano — porównaj z fakturą, zanim zapiszesz.
           </p>
         </div>
       </div>
@@ -455,8 +456,8 @@
         <div class="step-body">
           <h3>Karton i zgrzewka</h3>
           <p>
-            Przy opakowaniu zbiorczym wpisz w polu <strong>szt/opak.</strong>, ile sztuk
-            jest w środku (np. karton shotów = 20). Panel <strong>sam nie zgaduje</strong> —
+            Gdy panel nie zna liczby sztuk w opakowaniu, wpisz ją w polu
+            <strong>szt/opak.</strong> (np. karton shotów = 20). Panel <strong>sam nie zgaduje</strong> —
             bez tej liczby wiersz nie wejdzie do dostawy.
           </p>
         </div>
@@ -503,9 +504,12 @@
     </div>
     <div class="note">
       <p>
-        <strong>Nowy produkt:</strong> załóż go w Glofoxie z właściwym VAT (5 / 8 / 23 %),
-        pobierz nowy snapshot i zaimportuj fakturę jeszcze raz. VAT nie zapisuje się
-        razem z produktem — sprawdzisz go w raporcie „Audyt VAT”.
+        <strong>Nowy produkt z faktury:</strong> kliknij <strong>nowy</strong>, wpisz
+        <strong>cenę sprzedaży</strong> i wybierz <strong>VAT</strong> (5 / 8 / 23 %). Po
+        <strong>Zapisz dostawę</strong> produkt trafia do pliku, a bookmarklet
+        <strong>Glofox ← stany</strong> założy go w Glofoxie, ustawi VAT osobnym krokiem i
+        sprawdzi go. Do ewidencji panelu wejdzie po świeżym snapshocie. Kontrola:
+        raport „Audyt VAT”.
       </p>
     </div>
   </section>
@@ -542,6 +546,12 @@
       <h2>Najczęstsze problemy z dostawą</h2>
     </div>
     <div class="traps">
+      <div class="trap">
+        <div>
+          <h3>„To jest faktura korygująca — import jej nie obsługuje”</h3>
+          <p>Korekta (albo ujemne ilości) nie może wejść jako dostawa. Popraw stany ręcznie w Glofoxie.</p>
+        </div>
+      </div>
       <div class="trap">
         <div>
           <h3>„Nieznany układ faktury”</h3>
