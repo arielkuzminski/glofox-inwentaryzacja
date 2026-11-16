@@ -105,6 +105,14 @@ describe("checkCatalog — podejrzane", () => {
     expect(r.suspicious.some((s) => s.productId === x.productId && /sierot|prefiks/i.test(s.issue))).toBe(true);
   });
 
+  it("marka powtarzająca się w ≥3 produktach nie jest sierotą, ale jej literówka tak", () => {
+    const brand = ["CITRULLINE", "AAKG", "ENERGY"].map((x, i) => p(`ALLNUTRITION ${x} 590283773000${i}`));
+    const typo = p("LLNUTRITION SHAKER 600ML 5902837736457");
+    const r = checkCatalog([...brand, typo]);
+    const flagged = r.suspicious.filter((s) => /sierot/i.test(s.issue)).map((s) => s.productId);
+    expect(flagged).toEqual([typo.productId]);
+  });
+
   it("podwójne spacje są podejrzane", () => {
     const x = p("5900000000011 Cola  500ml");
     const r = checkCatalog([x]);

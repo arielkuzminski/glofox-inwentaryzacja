@@ -194,8 +194,16 @@ function firstWord(name: string): string {
   return name.replace(EAN_START_RE, "").trim().split(/\s+/)[0] ?? "";
 }
 
+/** Pierwsze słowo występujące w tylu produktach to marka, nie sierota. */
+export const BRAND_MIN_COUNT = 3;
+
 function findSuspicious(catalog: Product[]): CatalogSuspicious[] {
   const out: CatalogSuspicious[] = [];
+  const firstWordCount = new Map<string, number>();
+  for (const p of catalog) {
+    const w = firstWord(p.name).toUpperCase();
+    firstWordCount.set(w, (firstWordCount.get(w) ?? 0) + 1);
+  }
   for (const p of catalog) {
     const add = (issue: string) => out.push({ productId: p.productId, name: p.name, issue });
     if (!p.name.trim()) {
@@ -206,8 +214,14 @@ function findSuspicious(catalog: Product[]): CatalogSuspicious[] {
       add("Podwójne lub brzegowe spacje w nazwie.");
     }
     // Sierota: sklejony, długi człon wielkimi literami (np. „LLNUTRITION”) — zwykle
-    // zlepek marki albo literówka; kilkuliterowe skróty i słowa z myślnikiem są OK.
-    if (/^[A-ZĄĆĘŁŃÓŚŹŻ]{10,}$/.test(firstWord(p.name))) {
+    // zlepek marki albo literówka. Słowo, od którego zaczyna się ≥ BRAND_MIN_COUNT
+    // produktów (np. „ALLNUTRITION”), to marka — pomijamy; literówki marki wychodzą,
+    // bo występują pojedynczo.
+    const fw = firstWord(p.name);
+    if (
+      /^[A-ZĄĆĘŁŃÓŚŹŻ]{10,}$/.test(fw) &&
+      (firstWordCount.get(fw.toUpperCase()) ?? 0) < BRAND_MIN_COUNT
+    ) {
       add(`Nazwa zaczyna się od podejrzanego, sklejonego prefiksu „${firstWord(p.name)}” (sierota?) — sprawdź pisownię.`);
     }
     if (eansOf(p.name).length === 0 && !isException(p.name)) {
