@@ -21,6 +21,11 @@ export interface Product {
   /** Nazwa Glofox; często zawiera prefiks EAN (brak osobnego pola SKU). */
   name: string;
   presentations: Presentation[];
+  /** Stawka VAT z price-breakdown (%), null = brak VAT lub błąd (patrz vatError). Brak pola = stary snapshot. */
+  vatRate?: number | null;
+  vatName?: string | null;
+  /** true = zapytanie price-breakdown padło; nie mylić z „brak VAT”. */
+  vatError?: boolean;
 }
 
 export interface SaleLine {

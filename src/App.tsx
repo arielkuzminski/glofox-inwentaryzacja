@@ -19,6 +19,7 @@ import { ExpiryView } from "./ui/ExpiryView";
 import { OrdersView } from "./ui/OrdersView";
 import { ReportView } from "./ui/ReportView";
 import { CatalogCheckView } from "./ui/CatalogCheckView";
+import { VatAuditView } from "./ui/VatAuditView";
 import { SettingsView } from "./ui/SettingsView";
 
 type Tab =
@@ -199,6 +200,7 @@ export function App() {
         <>
           <ReportView report={report} />
           <CatalogCheckView catalog={report.catalog} />
+          <VatAuditView catalog={report.catalog} />
         </>
       )}
       {tab === "settings" && <SettingsView report={report} update={update} />}
