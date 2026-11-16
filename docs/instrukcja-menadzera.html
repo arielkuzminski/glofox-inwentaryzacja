@@ -360,7 +360,8 @@
             <strong>Glofox → snapshot</strong> z paska zakładek. Pobierze się plik.
             Wróć do panelu i kliknij <strong>Importuj snapshot z bookmarkletu</strong>.
             Snapshot zamraża stan Glofoxa w tej sekundzie — właśnie względem niego
-            policzy się manko.
+            policzy się manko. Zbiera teraz także stawkę VAT każdego produktu, więc
+            trwa około minuty — poczekaj na licznik „VAT: N/M”.
           </p>
         </div>
       </div>
@@ -417,31 +418,160 @@
   <section>
     <div class="section-head">
       <p class="eyebrow">W ciągu tygodnia</p>
-      <h2>Dostawa — dwa miejsca, ten sam dzień</h2>
+      <h2>Dostawa — jedno przejście, w dniu przyjęcia</h2>
     </div>
-    <div class="two">
-      <div class="card">
-        <h3>Do Glofoxa</h3>
-        <p>
-          W <strong>dniu przyjęcia</strong>, nie w niedzielę. Glofox jest księgą główną
-          klubu — jeśli towar stoi na półce, a w systemie go nie ma, spis pokaże
-          fałszywą nadwyżkę.
-        </p>
+    <p>
+      Faktura → tabela dopasowań → zapis w panelu → zapis w Glofoxie. Zacznij od
+      <strong>świeżego snapshotu</strong>, żeby „Było” się zgadzało.
+    </p>
+
+    <div class="loop">
+      <div class="step">
+        <div class="num">1</div>
+        <div class="step-body">
+          <h3>Wczytaj fakturę</h3>
+          <p>
+            Zakładka <strong>Dostawy</strong> → <strong>Import faktury dostawy</strong> →
+            wskaż plik <strong>PDF</strong>. Panel czyta go u ciebie w przeglądarce.
+            Numer, dostawca i data wypełnią się same.
+          </p>
+        </div>
       </div>
-      <div class="card">
-        <h3>Do panelu → Dostawy</h3>
-        <p>
-          Nazwa lub kod z faktury, ilość, <strong>data z faktury</strong>, a w notatce
-          numer faktury. To niezależna kontrola: jeśli liczby się rozjadą, wyłapie to
-          rozbieżność księgowa.
-        </p>
+      <div class="step">
+        <div class="num">2</div>
+        <div class="step-body">
+          <h3>Sprawdź tabelę</h3>
+          <p>
+            <strong>dopasowano</strong> — wchodzi do dostawy. <strong>do potwierdzenia</strong> —
+            sprawdź podpowiedź i kliknij <strong>potwierdź</strong> albo wybierz inny produkt.
+            <strong>nowy produkt</strong> — nie ma go w katalogu, nie wejdzie do dostawy.
+            Ostrzeżenie o sumie albo o „nierozpoznanym wierszu” znaczy, że czegoś nie
+            odczytano — porównaj z fakturą.
+          </p>
+        </div>
       </div>
+      <div class="step">
+        <div class="num">3</div>
+        <div class="step-body">
+          <h3>Karton i zgrzewka</h3>
+          <p>
+            Przy opakowaniu zbiorczym wpisz w polu <strong>szt/opak.</strong>, ile sztuk
+            jest w środku (np. karton shotów = 20). Panel <strong>sam nie zgaduje</strong> —
+            bez tej liczby wiersz nie wejdzie do dostawy.
+          </p>
+        </div>
+      </div>
+      <div class="step">
+        <div class="num">4</div>
+        <div class="step-body">
+          <h3>Zapisz dostawę</h3>
+          <p>
+            <strong>Zapisz dostawę</strong> zapisuje wiersze „dopasowano”. Pod tabelą
+            pojawia się panel <strong>Było → Dostawa → Będzie</strong>. Kliknij
+            <strong>Pobierz plik aktualizacji</strong>.
+          </p>
+        </div>
+      </div>
+      <div class="step">
+        <div class="num">5</div>
+        <div class="step-body">
+          <h3>Wpisz stany do Glofoxa</h3>
+          <p>
+            Na <code>app.glofox.com</code> kliknij zakładkę <strong>Glofox ← stany</strong>
+            i wskaż plik. Zobaczysz <strong>Było (na żywo)</strong>, <strong>Będzie</strong>
+            i różnicę. Kliknij <strong>TAK, zapisz</strong>. Po zapisie bookmarklet sprawdza
+            stany jeszcze raz.
+          </p>
+        </div>
+      </div>
+    </div>
+
+    <div class="note warn">
+      <p>
+        <strong>Drugi zapis tego samego pliku</strong> w tej przeglądarce wywoła
+        ostrzeżenie „ta partia była już zapisana” — stany urosłyby dwa razy.
+        Kliknij <strong>OK</strong> (przerwij). Anuluj tylko wtedy, gdy pierwszy zapis
+        naprawdę się nie udał.
+      </p>
     </div>
     <div class="note">
       <p>
-        Pomyłka? W historii dostaw kliknij <strong>cofnij</strong> — dopisze korektę,
-        a ślad w ewidencji zostanie. Nic nie znika bez śladu.
+        Pomyłka w panelu? W historii dostaw kliknij <strong>cofnij</strong> — dopisze
+        korektę, ślad zostaje. <strong>Cofnięcie nie zmienia Glofoxa</strong>: jeśli
+        stany już wpisałeś, popraw je tam ręcznie.
       </p>
+    </div>
+    <div class="note">
+      <p>
+        <strong>Nowy produkt:</strong> załóż go w Glofoxie z właściwym VAT (5 / 8 / 23 %),
+        pobierz nowy snapshot i zaimportuj fakturę jeszcze raz. VAT nie zapisuje się
+        razem z produktem — sprawdzisz go w raporcie „Audyt VAT”.
+      </p>
+    </div>
+  </section>
+
+  <section>
+    <div class="section-head">
+      <p class="eyebrow">Zakładka Raport</p>
+      <h2>Raporty kontrolne</h2>
+    </div>
+    <p>Tylko do odczytu — niczego nie zmieniają w Glofoxie. Liczą się ze snapshotu, więc pobierz świeży.</p>
+    <div class="two">
+      <div class="card">
+        <h3>Katalog — kontrola</h3>
+        <p>
+          <strong>Duplikaty</strong> (ten sam EAN albo nazwa), <strong>konwencje nazw</strong>
+          (np. EAN na początku zamiast na końcu) i <strong>podejrzane</strong> nazwy
+          (literówki). Pusty raport: „Brak uwag”.
+        </p>
+      </div>
+      <div class="card">
+        <h3>Audyt VAT</h3>
+        <p>
+          Rozkład stawek i lista <strong>produktów bez VAT</strong> — każdy to błąd
+          (kaucje są wyjątkiem i nie liczą się). „Brak danych o VAT” znaczy, że snapshot
+          jest za stary.
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="section-head">
+      <p class="eyebrow">Gdy coś nie gra</p>
+      <h2>Najczęstsze problemy z dostawą</h2>
+    </div>
+    <div class="traps">
+      <div class="trap">
+        <div>
+          <h3>„Nieznany układ faktury”</h3>
+          <p>
+            Panel nie rozpoznał dostawcy i niczego nie zgaduje. Wklej pozycje jako tekst
+            <code>EAN;nazwa;ilość</code> (jedna w linii, EAN może być pusty).
+          </p>
+        </div>
+      </div>
+      <div class="trap">
+        <div>
+          <h3>„Nierozpoznany wiersz” albo suma ≠ suma faktury</h3>
+          <p>
+            Części pozycji nie odczytano. Nie zapisuj na ślepo — dopisz brakującą
+            pozycję przez CSV albo ręcznie.
+          </p>
+        </div>
+      </div>
+      <div class="trap">
+        <div>
+          <h3>„Pominięto: produktu nie ma w katalogu (snapshot)”</h3>
+          <p>Snapshot jest starszy niż produkt. Pobierz nowy, zaimportuj i zapisz stany jeszcze raz.</p>
+        </div>
+      </div>
+      <div class="trap">
+        <div>
+          <h3>Snapshot trwa dłużej niż dawniej</h3>
+          <p>To VAT każdego produktu — około minuty. Poczekaj na „VAT: N/M”, nie odświeżaj karty.</p>
+        </div>
+      </div>
     </div>
   </section>
 
