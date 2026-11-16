@@ -155,7 +155,23 @@ daty i uwagi — checkbox „także pozycje bez stanu” dokłada resztę katalo
   Cena jest na wariancie (`presentation.retail_price`), warianty bez nazw, EAN w `name`.
 - **Zapis (stan/cena/nazwa) i nowe produkty:** `POST /products/upsert` — pełny obiekt produktu
   z listview, zmienione tylko pole; **bez `_id` = nowy produkt** (potwierdzone 2026-11-07).
-  Odpowiedź: `{Product:{...}}`. Szczegóły i skrypty: `docs/zapis-stanow/README.md`.
+  Odpowiedź: `{Product:{...}}`. Szczegóły i skrypty: `docs/zapis-stanow/README.md`. Pełna lista endpointów i pułapek:
+  almanach `~/repos/glofox-endpointy.md`.
+- **Stawki VAT klubu:** `GET /2.2/branches/{branchId}/taxes` → `{taxes:[{id,name,rate}]}`
+  (5 %, 8 %, 23 %). `Product.taxIds` to lista tych `id`, ale **odczyt VAT z produktu
+  kłamie** — `/products/view` i `listview` zawsze zwracają puste `taxIds`/`taxes`, nawet gdy
+  produkt ma VAT.
+- **Odczyt VAT (jedyny wiarygodny):** `POST /2.2/branches/{branchId}/price-breakdown`, body
+  `{products:[{service_type:"products",service_id,price,discount_ids:[],unit_price,quantity}]}`
+  → `taxes.products[].applied_taxes` (pusta lista = produkt bez VAT). Bookmarklet „Glofox →
+  snapshot” woła to dla każdego produktu (`price` = `retail_price`, ~6 zapytań równolegle) i
+  dopisuje do snapshotu `vatRate`/`vatName` — dlatego snapshot trwa teraz około minuty.
+  To samo zapytanie służy jako kontrolny odczyt po zapisie VAT.
+- **Zapis VAT:** `POST /2.2/branches/{branchId}/taxes/products/{productId}/assigned-taxes`,
+  body `{"tax_ids":["<id stawki>"]}` → pusta odpowiedź (200, bez JSON-a). To **osobne
+  zapytanie** — `/products/upsert` ignoruje `taxIds`/`taxes`. Po zapisie koniecznie
+  kontrola przez `price-breakdown`. Bookmarklet „Glofox ← stany” robi tak przy zakładaniu
+  nowych produktów (upsert bez `_id` → `assigned-taxes` → `price-breakdown`).
 - **Sprzedaż:** `GET /data-api/v1/studios/{branchId}/sales/drilldown-by-item-net-sales?date_start&date_end&revenue_stream_type=Products`.
   **Brak ID produktu** — złączenie po `invoice_item_name` = `Product.name` (po normalizacji).
   Bookmarklet robi to złączenie i emituje już `{productId, presentationId, qty}`.

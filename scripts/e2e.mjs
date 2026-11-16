@@ -6,6 +6,12 @@
  *   npm run dev          # w osobnym terminalu (panel na :5173)
  *   npm run e2e
  *
+ * Ścieżki:
+ *   1) tydzień menadżera na prawdziwym snapshocie z real_data/ (pomijana, gdy pliku brak),
+ *   2) dostawa z faktury (CSV EAN;nazwa;ilość) na snapshocie testowym z src/fixtures:
+ *      import → tabela dopasowań → zapis dostawy → panel „Było/Dostawa/Będzie” → plik
+ *      aktualizacji dla bookmarkletu „Glofox ← stany”.
+ *
  * Zmienne: BASE_URL (domyślnie http://localhost:5173), OUT (katalog na pobrany plik).
  *
  * UWAGA: `chromium.launch()` bez executablePath odpala `chrome-headless-shell`,
@@ -15,7 +21,7 @@
  */
 import { chromium } from "playwright";
 import { strict as assert } from "node:assert";
-import { existsSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,6 +30,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const BASE_URL = process.env.BASE_URL ?? "http://localhost:5173";
 const OUT = process.env.OUT ?? tmpdir();
 const SNAP = resolve(ROOT, "real_data/glofox-snapshot-2026-06-30.json");
+const SAMPLE_SNAP = resolve(ROOT, "src/fixtures/sample-snapshot.json");
 
 const log = (...a) => console.log("•", ...a);
 
@@ -40,10 +47,6 @@ function findChromium() {
   return existsSync(bin) ? bin : null;
 }
 
-if (!existsSync(SNAP)) {
-  console.error(`Brak snapshotu ${SNAP} — test potrzebuje realnych danych z real_data/.`);
-  process.exit(1);
-}
 
 const executablePath = findChromium() ?? undefined;
 const browser = await chromium.launch(executablePath ? { executablePath } : {});
@@ -54,6 +57,9 @@ page.on("pageerror", (e) => {
 });
 
 try {
+ if (!existsSync(SNAP)) {
+  log(`brak ${SNAP} — pomijam ścieżkę tygodnia (realne dane)`);
+ } else {
   await page.goto(BASE_URL, { waitUntil: "networkidle" });
 
   // 1) Ustawienia klubu — nazwa trafia do nagłówka pliku dla sieci.
@@ -147,10 +153,72 @@ try {
   assert.match(sheet, /2026-07-05/, "brak daty ważności w kolumnie F");
   assert.match(sheet, /kontrola e2e/, "brak uwagi w kolumnie H");
   log("pobrano i zweryfikowano:", download.suggestedFilename());
+ }
+
+  await deliveryFlow();
 
   console.log("\n✓ E2E przeszedł");
 } finally {
   await browser.close();
+}
+
+/**
+ * Ścieżka dostawy z faktury (CSV) na świeżym kontekście przeglądarki (pusty stan),
+ * snapshot testowy: „Woda Kropla Beskidu 0.75L [k]" ma stan 39.
+ */
+async function deliveryFlow() {
+  const ctx = await browser.newContext({ acceptDownloads: true });
+  const p = await ctx.newPage();
+  p.on("pageerror", (e) => {
+    console.error("!! błąd na stronie (dostawa):", e.message);
+    process.exitCode = 1;
+  });
+  try {
+    await p.goto(BASE_URL, { waitUntil: "networkidle" });
+    await p.setInputFiles('input[type="file"]', SAMPLE_SNAP);
+    const ok = (await p.locator("p.ok").first().textContent())?.trim();
+    assert.match(ok ?? "", /Zaimportowano snapshot/, "import snapshotu testowego nie powiódł się");
+
+    await p.getByRole("button", { name: "Dostawy" }).click();
+    await p.getByLabel("Pozycje faktury").fill(
+      "5000112679540;Woda Kropla Beskidu 0.75L [k];6\n;Zupełnie Nowy Produkt Testowy;2",
+    );
+    await p.getByRole("button", { name: "Wczytaj pozycje" }).click();
+
+    const rows = p.getByTestId("import-row");
+    assert.equal(await rows.count(), 2, "tabela dopasowań powinna mieć 2 wiersze");
+    assert.match((await rows.nth(0).textContent()) ?? "", /dopasowano/, "wiersz z EAN-em powinien być dopasowany");
+    assert.doesNotMatch(
+      (await rows.nth(1).textContent()) ?? "",
+      /dopasowano/,
+      "nieznany produkt nie może być „dopasowano”",
+    );
+    log("dostawa: tabela — 1 dopasowany, 1 nieznany");
+
+    await p.getByRole("button", { name: /^Zapisz dostawę \(1 poz\., 6 szt\)/ }).click();
+    const panel = p.getByTestId("delivery-update-panel");
+    await panel.waitFor();
+    const txt = ((await panel.textContent()) ?? "").replace(/\s+/g, " ");
+    assert.match(txt, /Woda Kropla Beskidu 0\.75L \[k\]/, "panel aktualizacji bez produktu");
+    assert.match(txt, /39\s*\+6\s*45/, `panel powinien pokazać Było 39 → +6 → Będzie 45, było: ${txt}`);
+    log("dostawa: panel aktualizacji pokazuje 39 → +6 → 45");
+
+    const [file] = await Promise.all([
+      p.waitForEvent("download"),
+      panel.getByRole("button", { name: /Pobierz plik aktualizacji/ }).click(),
+    ]);
+    const path = resolve(OUT, file.suggestedFilename());
+    await file.saveAs(path);
+    const plan = JSON.parse(readFileSync(path, "utf8"));
+    assert.equal(plan.kind, "glofox-stock-update");
+    assert.equal(plan.schemaVersion, 2);
+    assert.equal(plan.items.length, 1);
+    assert.equal(plan.items[0].delta, 6, "plik aktualizacji: delta ≠ 6");
+    assert.ok(plan.batchId, "plik aktualizacji bez batchId (ochrona przed podwójnym zapisem)");
+    log("dostawa: plik aktualizacji ma delta=6 i batchId:", file.suggestedFilename());
+  } finally {
+    await ctx.close();
+  }
 }
 
 /** Wyciąga sheet1.xml z pobranego .xlsx (wpisy zapisujemy metodą „stored"). */
