@@ -285,3 +285,76 @@ describe("parseCsvLines — fallback EAN;nazwa;ilość", () => {
     expect(r.warnings[0]).toMatch(/Linia 1/);
   });
 });
+
+describe("utwardzenie parserów", () => {
+  it("WK DZIK: nazwa towaru łamana na 2 linie jest sklejana, a kolejny wiersz nie jest połykany", () => {
+    const lamana = DZIK.replace(
+      "DZIK® PROTEIN BAR SALTY CARAMEL 73g",
+      "DZIK® PROTEIN BAR SALTY\nCARAMEL 73g"
+    );
+    const inv = parseInvoiceText(lamana);
+    expect(inv.lines).toHaveLength(15);
+    expect(byLp(inv, 3).name).toBe("DZIK® PROTEIN BAR SALTY CARAMEL 73g");
+    expect(byLp(inv, 4).name).toBe("DZIK® ENERGY TROPIC 500ML SK");
+    expect(inv.warnings).toEqual([]);
+  });
+
+  it("WK DZIK: stopka strony po ostatniej pozycji nie dokleja się do nazwy", () => {
+    const zeStopka = DZIK.replace(
+      "Forma płatności Termin Kwota Waluta Stawka Netto VAT Brutto",
+      "Comarch ERP XL, wersja 2025.1.6.3794, nr klucza 5000268226\nForma płatności Termin Kwota Waluta Stawka Netto VAT Brutto"
+    );
+    expect(byLp(parseInvoiceText(zeStopka), 15).name).toBe("DZIK® PROTEIN BAR BROWNIE 78g");
+  });
+
+  it("SFD: numer partii ze spacją, ukośnikiem i myślnikiem", () => {
+    const tekst = SFD
+      .replace("16.01.2027 L1.26 12", "16.01.2027 L1 26 12")
+      .replace("31.07.2027 07.2027.3196 12", "31.07.2027 07.2027/3196 12")
+      .replace("30.04.2028 AN260418 1", "30.04.2028 AN-2604 18 1");
+    const inv = parseInvoiceText(tekst);
+    expect(byLp(inv, 1).batches).toEqual([{ batch: "L1 26", expiry: "2027-01-16", qty: 12 }]);
+    expect(byLp(inv, 10).batches).toEqual([{ batch: "07.2027/3196", expiry: "2027-07-31", qty: 12 }]);
+    expect(byLp(inv, 14).batches).toEqual([{ batch: "AN-2604 18", expiry: "2028-04-30", qty: 1 }]);
+    expect(inv.warnings).toEqual([]);
+  });
+
+  it("SFD: śmieciowy ciąg kodu kreskowego za ilością jest ignorowany", () => {
+    const tekst = SFD.replace("16.01.2027 L1.26 12", "16.01.2027 L1 26 12 u(9AC83H*RQMTOO(");
+    expect(byLp(parseInvoiceText(tekst), 1).batches).toEqual([{ batch: "L1 26", expiry: "2027-01-16", qty: 12 }]);
+  });
+
+  it("Trec: wiersz pozycji niepasujący do wzorca daje ostrzeżenie 'nierozpoznany wiersz' (obok rozjazdu sum)", () => {
+    const zepsuta = TREC.replace("24,000 szt. 2,75 5 66,00", "24.000 szt. 2,75 5 66,00");
+    const inv = parseInvoiceText(zepsuta);
+    expect(inv.lines).toHaveLength(24);
+    const w = inv.warnings.join("\n");
+    expect(w).toMatch(/nierozpoznany wiersz: .*BOOGIEMAN SHOT 100ml/i);
+    expect(w).toMatch(/suma netto pozycji/i);
+  });
+
+  it("WK DZIK: wiersz z niepoprawnym EAN-em daje ostrzeżenie 'nierozpoznany wiersz'", () => {
+    const zepsuta = DZIK.replace("5904988310661", "590498831066");
+    const inv = parseInvoiceText(zepsuta);
+    expect(inv.lines).toHaveLength(14);
+    expect(inv.warnings.join("\n")).toMatch(/nierozpoznany wiersz: .*CHIPSY-KURCZAK/i);
+  });
+
+  it("SFD: wiersz pozycji bez % przy VAT daje ostrzeżenie; brak linii Lp/nazwa też", () => {
+    const bezProcentu = SFD.replace("2202991911 12 szt. 1,94 23,28 5%", "2202991911 12 szt. 1,94 23,28 5");
+    const a = parseInvoiceText(bezProcentu);
+    expect(a.lines).toHaveLength(21);
+    expect(a.warnings.join("\n")).toMatch(/nierozpoznany wiersz: 2202991911 12 szt\. 1,94/i);
+
+    const bezNazwy = SFD.replace("1 ALLNUTRITION ENERGY SHOT 80 ml\nKAUCJA\n", "");
+    const b = parseInvoiceText(bezNazwy);
+    expect(b.lines).toHaveLength(21);
+    expect(b.warnings.join("\n")).toMatch(/nierozpoznany wiersz: 2202991911 12 szt\. 1,94/i);
+  });
+
+  it("poprawne faktury nie dają fałszywych 'nierozpoznany wiersz'", () => {
+    for (const t of [TREC, DZIK, SFD]) {
+      expect(parseInvoiceText(t).warnings.filter((w) => /nierozpoznany/i.test(w))).toEqual([]);
+    }
+  });
+});
