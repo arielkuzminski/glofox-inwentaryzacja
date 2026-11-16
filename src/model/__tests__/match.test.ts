@@ -175,3 +175,40 @@ describe("zgodność wsteczna: pola faktury w LedgerEvent", () => {
     expect(r.settings.expiryWarnDays).toBeGreaterThan(0);
   });
 });
+
+describe("rankMatches — woda (faktura Coca-Cola HBC, bez EAN, pojemności)", () => {
+  const water: Product[] = [
+    "5000112680195 WODA KROPLA BESKIDU 0.5 NIEGAZ [k]",
+    "Woda Kropla Beskidu 0.75L [k]",
+    "WODA KROPLA BESKIDU 1.5 NIEGAZ 5000112679519 [k]",
+    "WODA KROPLA BESKIDU 1.5 MUSUJĄCA [k]",
+    "MONSTER 0.5 ULTRA WHITE 5056784906538 [k]",
+  ].map((name, i) => ({
+    productId: "w" + i,
+    name,
+    presentations: [{ presentationId: "p" + i, name: "", stock: 1, price: 5 }],
+  }));
+  const best = (n: string) => rankMatches(n, water)[0];
+
+  it("0.5 PET trafia w 0.5 (nie 0.75 ani 1.5); PET/X12/DRS nie przeszkadzają; DRS = kaucja [k]", () => {
+    const m = best("0.5 PET X12 KROPLA BESKIDU NIEGAZOW. DRS");
+    expect(m.productId).toBe("w0");
+    expect(m.confidence).not.toBe("none");
+  });
+  it("0.75 (z literówką BESKID) trafia w '0.75L' — bare 0.75 = 0.75L", () => {
+    const m = best("0.75 PET X12 KROPLA BESKID NIEGAZOW DRS");
+    expect(m.productId).toBe("w1");
+    expect(m.confidence).not.toBe("none");
+  });
+  it("1.5 niegazowana trafia w 1.5 NIEGAZ, nie w MUSUJĄCĄ", () => {
+    const m = best("1.5 PET X6 KROPLA BESKIDU NIEGAZOWAN DRS");
+    expect(m.productId).toBe("w2");
+    const mus = rankMatches("1.5 PET X6 KROPLA BESKIDU NIEGAZOWAN DRS", water).find((r) => r.productId === "w3");
+    expect(mus?.confidence ?? "none").toBe("none");
+  });
+  it("0.5 CAN MONSTER ULTRA WHITE → MONSTER 0.5; wariant pojemnościowy 0.75L ≠ 750ml-bare różni się od 0.5", () => {
+    expect(best("0.5 CAN X12 MONSTER ULTRA WHITE DRS").productId).toBe("w4");
+    const wrong = rankMatches("0.5 PET X12 KROPLA BESKIDU NIEGAZOW. DRS", water).find((r) => r.productId === "w1");
+    expect(wrong?.confidence ?? "none").toBe("none");
+  });
+});

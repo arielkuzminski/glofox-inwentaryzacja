@@ -393,3 +393,51 @@ describe("#16 ostrzeżenia parsera i #20 niejednoznaczne liczby", () => {
     expect(r.errors[0]).toContain("niejednoznaczna");
   });
 });
+
+describe("unitsPerPack (faktura Coca-Cola HBC)", () => {
+  const dir2 = join(dirname(fileURLToPath(import.meta.url)), "fixtures");
+  const inv = parseInvoiceText(
+    "COCA-COLA HBC POLSKA SP. Z O. O.\nNIP: 524-21-06-963\n" + readFileSync(join(dir2, "cchbc-2424441187.txt"), "utf8"),
+  );
+  const parsed = parsedInvoiceToImport(inv);
+  const water: Product[] = [
+    "5000112680195 WODA KROPLA BESKIDU 0.5 NIEGAZ [k]",
+    "Woda Kropla Beskidu 0.75L [k]",
+    "WODA KROPLA BESKIDU 1.5 NIEGAZ 5000112679519 [k]",
+    "WODA KROPLA BESKIDU 1.5 MUSUJĄCA [k]",
+    "MONSTER 0.5 ULTRA WHITE 5056784906538 [k]",
+  ].map((name, i) => mk("w" + i, name));
+
+  it("adapter przenosi unitsPerPack; netUnit zostaje ceną za sztukę", () => {
+    expect(parsed.lines).toHaveLength(4);
+    expect(parsed.lines.map((l) => l.unitsPerPack)).toEqual([12, 12, 12, 6]);
+  });
+  it("qty × unitsPerPack = sztuki (72, 144, 288, 252), bez mnożnika; dopasowanie nadal do potwierdzenia", () => {
+    const rows = buildImportRows(parsed.lines, water);
+    expect(rows.map((r) => r.qtyInUnits)).toEqual([72, 144, 288, 252]);
+    for (const r of rows) {
+      expect(r.needsMultiplier).toBe(false);
+      expect(r.warnings).toEqual([]);
+    }
+    // 0.5 / 0.75 / 1.5 rozróżniane po pojemności, a nie po przypadku
+    expect(rows.map((r) => r.chosen?.productId)).toEqual(["w4", "w0", "w1", "w2"]);
+    // faktura bez EAN: dopasowanie po nazwie nigdy nie jest 'high' — człowiek potwierdza
+    for (const r of rows) expect(r.status).not.toBe("new");
+    expect(rows.every((r) => !rowReady(r) || r.status === "matched")).toBe(true);
+  });
+  it("jednostka Zgrzewka z unitsPerPack nie wymaga mnożnika, bez unitsPerPack — nadal tak", () => {
+    const [a] = buildImportRows([{ name: "0.5 PET X12 KROPLA BESKIDU NIEGAZOW. DRS", qty: 2, unit: "Zgrzewka", needsUnitConversion: true, unitsPerPack: 12 }], water);
+    expect(a.needsMultiplier).toBe(false);
+    expect(a.qtyInUnits).toBe(24);
+    const [b] = buildImportRows([{ name: "0.5 PET X12 KROPLA BESKIDU NIEGAZOW. DRS", qty: 2, unit: "Zgrzewka", needsUnitConversion: true }], water);
+    expect(b.needsMultiplier).toBe(true);
+    expect(b.qtyInUnits).toBe(0);
+  });
+  it("partie ważności mnożone przez unitsPerPack", () => {
+    const [r] = buildImportRows(
+      [{ name: "5000112680195 WODA KROPLA BESKIDU 0.5 NIEGAZ [k]", qty: 2, unitsPerPack: 12, batches: [{ batch: "L", expiry: "2027-01-01", qty: 2 }] }],
+      water,
+    );
+    expect(expiryBatchesFor(chooseVariant(r, r.chosen!))[0].qty).toBe(24);
+  });
+});

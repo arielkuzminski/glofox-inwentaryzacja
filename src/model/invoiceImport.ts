@@ -20,6 +20,8 @@ export interface ImportLine {
   netUnit?: number;
   vatRate?: number;
   needsUnitConversion?: boolean;
+  /** Sztuk w opakowaniu (np. z „X12"); qty × unitsPerPack = sztuki, netUnit jest już ceną za sztukę. */
+  unitsPerPack?: number;
   batches?: ImportBatch[];
 }
 
@@ -70,7 +72,7 @@ function isPositiveInt(n: number | undefined): n is number {
 }
 
 function computeQty(row: Pick<ImportRow, "line" | "needsMultiplier" | "multiplier">): number {
-  if (!row.needsMultiplier) return row.line.qty;
+  if (!row.needsMultiplier) return row.line.qty * (row.line.unitsPerPack ?? 1);
   return isPositiveInt(row.multiplier) ? row.line.qty * row.multiplier : 0;
 }
 
@@ -103,7 +105,10 @@ export function buildImportRows(lines: ImportLine[], catalog: Product[]): Import
   return lines.map((line, id) => {
     const candidates = rankMatches({ name: line.name, ean: line.ean }, catalog, 5);
     const top = candidates[0];
-    const needsMultiplier = Boolean(line.needsUnitConversion) || BULK_UNIT.test((line.unit ?? "").trim());
+    // unitsPerPack znane → przeliczamy same; mnożnik od człowieka tylko gdy go brak
+    const needsMultiplier =
+      !isPositiveInt(line.unitsPerPack) &&
+      (Boolean(line.needsUnitConversion) || BULK_UNIT.test((line.unit ?? "").trim()));
     let status: ImportStatus;
     let chosen: VariantRef | undefined;
     if (top && top.confidence !== "none") {
@@ -227,7 +232,7 @@ export interface ImportExpiryBatch {
 /** Partie z datą ważności dla wiersza gotowego (pewne dopasowanie); inaczej pusta lista. */
 export function expiryBatchesFor(row: ImportRow): ImportExpiryBatch[] {
   if (!rowReady(row)) return [];
-  const mult = row.needsMultiplier ? (row.multiplier ?? 1) : 1;
+  const mult = row.needsMultiplier ? (row.multiplier ?? 1) : (row.line.unitsPerPack ?? 1);
   return (row.line.batches ?? [])
     .filter((b) => /^\d{4}-\d{2}-\d{2}$/.test(b.expiry) && Number.isFinite(b.qty) && b.qty > 0)
     .map((b) => ({ expiryDate: b.expiry, qty: b.qty * mult, note: `partia ${b.batch}` }));
@@ -249,6 +254,7 @@ export function parsedInvoiceToImport(inv: ParsedInvoice): ParsedImport {
       netUnit: l.netUnit,
       vatRate: l.vatRate,
       needsUnitConversion: l.needsUnitConversion,
+      ...(l.unitsPerPack !== undefined ? { unitsPerPack: l.unitsPerPack } : {}),
       ...(l.batches.length ? { batches: l.batches } : {}),
     })),
   };

@@ -48,7 +48,11 @@ function foldDiacritics(s: string): string {
 const K_RE = /[[(]\s*k\s*[\])]/i;
 const SIZE_RE = /(\d+(?:[.,]\d+)?)\s*(ml|kg|mg|g|l|szt|caps|cap|tabs|tab|iu)(?![a-z0-9])/g;
 /** Słowa bez znaczenia dla tożsamości produktu (opis opakowania). */
-const NOISE = new Set(["jar", "szt"]);
+const NOISE = new Set(["jar", "szt", "pet", "can", "woda"]);
+/** „X12", „X6" — liczba sztuk w zgrzewce, nie tożsamość produktu. */
+const PACK_RE = /^x\d+$/;
+/** DRS (system kaucyjny) na fakturze = wariant [k] w katalogu. */
+const DRS_RE = /(^|[^a-z0-9])drs([^a-z0-9]|$)/;
 
 interface Parsed {
   tokens: string[];
@@ -59,17 +63,27 @@ interface Parsed {
 
 function parse(name: string): Parsed {
   let s = foldDiacritics(stripEan(name)).toLowerCase();
-  const kaucja = K_RE.test(s);
+  const kaucja = K_RE.test(s) || DRS_RE.test(s);
   s = s.replace(new RegExp(K_RE.source, "gi"), " ");
   const sizes = new Map<string, string>();
   s = s.replace(SIZE_RE, (_m, num: string, unit: string) => {
-    const u = unit === "caps" ? "cap" : unit === "tabs" ? "tab" : unit;
-    sizes.set(u, num.replace(",", ".").replace(/^0+(?=\d)/, ""));
+    const n = num.replace(",", ".");
+    // litry sprowadzamy do ml, żeby „0.75L" = „750ml"
+    if (unit === "l") sizes.set("ml", String(Math.round(Number(n) * 1000)));
+    else {
+      const u = unit === "caps" ? "cap" : unit === "tabs" ? "tab" : unit;
+      sizes.set(u, n.replace(/^0+(?=\d)/, ""));
+    }
+    return " ";
+  });
+  // gołe liczby dziesiętne bez jednostki („0.5", „1.5") w nazwie napoju = litry
+  s = s.replace(/(?<![\w.,])(\d+[.,]\d+)(?![\w.,])/g, (_m, num: string) => {
+    if (!sizes.has("ml")) sizes.set("ml", String(Math.round(Number(num.replace(",", ".")) * 1000)));
     return " ";
   });
   const tokens = s
     .split(/[^a-z0-9]+/)
-    .filter((t) => t && !NOISE.has(t));
+    .filter((t) => t && !NOISE.has(t) && !PACK_RE.test(t) && t !== "drs");
   return { tokens, sizes, kaucja };
 }
 
@@ -132,6 +146,12 @@ function canonicalize(tokens: string[]): Canon {
   return { tokens: out, langs };
 }
 
+/** „niegaz" ↔ „niegazow"/„niegazowan": krótszy (≥ 5 znaków) jest początkiem dłuższego. */
+function isStem(a: string, b: string): boolean {
+  const [short, long] = a.length <= b.length ? [a, b] : [b, a];
+  return short.length >= 5 && short !== long && long.startsWith(short);
+}
+
 function editDistanceAtMost1(a: string, b: string): boolean {
   if (a === b) return true;
   if (Math.abs(a.length - b.length) > 1) return false;
@@ -177,9 +197,11 @@ function compare(
   }
   // 2) literówki (odległość 1, słowa ≥ 6 znaków)
   for (let i = lt.length - 1; i >= 0; i--) {
-    if (lt[i].startsWith("@") || lt[i].length < 6) continue;
+    if (lt[i].startsWith("@") || lt[i].length < 5) continue;
     const j = ct.findIndex(
-      (t) => !t.startsWith("@") && t.length >= 6 && editDistanceAtMost1(lt[i], t),
+      (t) =>
+        !t.startsWith("@") &&
+        ((t.length >= 6 && lt[i].length >= 6 && editDistanceAtMost1(lt[i], t)) || isStem(lt[i], t)),
     );
     if (j < 0) continue;
     credit += W_FUZZY;
