@@ -16,4 +16,16 @@ Skrypty to wersja jednorazowa (ścieżki do CSV/Downloads zaszyte) - do uogólni
 Ten sam `POST /products/upsert` **bez `_id`**: skopiuj obiekt sąsiedniego produktu tej samej linii
 (bez `_id`, `created`, `modified`, `_expanded`, `_categories`), ustaw `name`/`description`
 (konwencja `EAN NAZWA`) i `presentations:[{id: Date.now(), retail_price, stock, wholesale_price, _toggle:true}]`.
-Przed dodaniem sprawdź duplikat EAN w listview. VAT nie jest polem produktu (tylko cennik/faktura).
+Przed dodaniem sprawdź duplikat EAN w listview.
+
+## VAT produktu (potwierdzone 2026-11-16)
+VAT NIE jest polem `upsert` — `taxIds`/`taxes` w body są ignorowane. Zapis idzie osobnym zapytaniem:
+`POST /2.2/branches/{branchId}/taxes/products/{productId}/assigned-taxes` z body `{"tax_ids":["<id stawki>"]}`
+(odpowiedź pusta, 200). Stawki klubu: `GET /2.2/branches/{branchId}/taxes` → `[{id,name,rate}]` (5/8/23%).
+Jedyny wiarygodny odczyt VAT produktu: `POST /2.2/branches/{branchId}/price-breakdown`
+(`applied_taxes`; pusta lista = brak VAT). `/products/view` i listview zawsze pokazują puste `taxIds`.
+Pełny opis: `~/repos/glofox-endpointy.md`. Bookmarklet „Glofox ← stany” robi to automatycznie dla `newProducts` w pliku aktualizacji.
+
+## Dostawy jako przyrost (schemaVersion 2)
+Plik ze `schemaVersion: 2` ma w pozycjach `delta` (przyrost) i `batchId`. Bookmarklet liczy będzie = stan NA ŻYWO + delta
+(odporne na sprzedaż między snapshotem a zapisem) i nie zapisze drugi raz tej samej partii bez potwierdzenia.
