@@ -162,8 +162,7 @@ describe("glofox-apply — znany błąd raportu", () => {
   // ZNANY BŁĄD (zgłoszony właścicielowi skryptu): stan zapisuje się poprawnie (27), ale
   // kontrolny odczyt porównuje KAŻDY wiersz z `expected` z chwili jego zapisu, więc pierwszy
   // wiersz tego samego wariantu (expected 23) wypada jako „jest 27, miało być 23”.
-  // `it.fails` przejdzie na zielono dopiero po naprawie — wtedy zamień na zwykłe `it`.
-  it.fails("duplikat wariantu w pliku nie powinien dawać fałszywego błędu w raporcie", async () => {
+  it("duplikat wariantu w pliku nie powinien dawać fałszywego błędu w raporcie", async () => {
     const w = newWorld();
     installMocks(w, v2([
       { productId: "A", presentationId: "VA", name: "Cola", was: 20, delta: 3 },

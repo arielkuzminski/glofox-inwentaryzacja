@@ -187,7 +187,7 @@
   async function ensureToken() {
     if (auth.token) return;
     alert(
-      "glofox-grab: potrzebuję świeżego tokenu. Kliknij dowolną pozycję w menu " +
+      "glofox-apply: potrzebuję świeżego tokenu. Kliknij dowolną pozycję w menu " +
         "Glofox (np. Members / Reports) — złapię token i ruszę dalej (do 25 s).",
     );
     if (!(await waitForToken(25000))) {
@@ -422,6 +422,7 @@
     cancel.disabled = true;
     go.style.opacity = cancel.style.opacity = ".5";
     const failed = [];
+    const finalExpected = new Map();
     let done = 0;
     try {
       // Odczyt tuż przed zapisem: obiekt do wysyłki ma być NAJŚWIEŻSZY (pełny, ze wszystkimi polami).
@@ -436,6 +437,8 @@
           // (Ten sam wariant dwa razy w pliku sumuje się, bo `p` to jeden obiekt z `fresh`.)
           pres.stock = r.isDelta ? Number(pres.stock ?? 0) + r.delta : r.it.will;
           r.expected = pres.stock;
+          // Ten sam wariant bywa w pliku kilka razy: poprawny stan końcowy to OSTATNIA zapisana wartość.
+          finalExpected.set(r.it.productId + "::" + r.it.presentationId, pres.stock);
           await postJson(UPSERT_URL, p);
         } catch (e) {
           failed.push(r.it.name + ": " + (e && e.message ? e.message : e));
@@ -502,7 +505,8 @@
       for (const r of toWrite) {
         const p = after.get(r.it.productId);
         const pres = p && findPres(p, r.it.presentationId);
-        const want = r.expected !== undefined ? r.expected : r.will;
+        const vk = r.it.productId + "::" + r.it.presentationId;
+        const want = finalExpected.has(vk) ? finalExpected.get(vk) : r.expected !== undefined ? r.expected : r.will;
         if (!pres || Number(pres.stock) !== want) {
           bad.push(r.it.name + " (jest " + (pres ? pres.stock : "?") + ", miało być " + want + ")");
         }
