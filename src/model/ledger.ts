@@ -146,6 +146,10 @@ export function recordDelivery(
     at: string;
     unitPrice?: number;
     note?: string;
+    /** Dostawa z faktury: source "invoice" + numer faktury i dostawca. */
+    source?: string;
+    invoiceNo?: string;
+    supplier?: string;
   },
 ): ReportState {
   const ev: LedgerEvent = {
@@ -157,7 +161,9 @@ export function recordDelivery(
     qty: Math.abs(input.qty),
     unitPrice: input.unitPrice,
     note: input.note,
-    source: "manual",
+    source: input.source ?? "manual",
+    ...(input.invoiceNo ? { invoiceNo: input.invoiceNo } : {}),
+    ...(input.supplier ? { supplier: input.supplier } : {}),
   };
   return { ...report, ledger: [...report.ledger, ev] };
 }
