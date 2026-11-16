@@ -197,42 +197,23 @@
     }
   }
 
-  async function getJson(url) {
+  // Jedno miejsce na żądania do Glofoxa: nagłówki + ponowienie po 401 (token padł →
+  // czekamy na świeży z żywego ruchu). raw=true: odpowiedź może mieć PUSTE ciało
+  // (assigned-taxes) — res.json() by wybuchło, więc czytamy tekst (pusty/nie-JSON → null).
+  async function request(method, url, body, raw) {
+    const isPost = method === "POST";
     const call = () =>
       fetch(url, {
+        ...(isPost ? { method } : {}),
         credentials: "include",
         headers: {
           Authorization: `Bearer ${auth.token}`,
           "x-glofox-branch-id": auth.branchId,
           "x-glofox-source": "dashboard",
           Accept: "application/json, text/plain, */*",
+          ...(isPost ? { "Content-Type": "application/json;charset=UTF-8" } : {}),
         },
-      });
-    await ensureToken();
-    let res = await call();
-    if (res.status === 401) {
-      auth.token = ""; // token padł → poczekaj na świeży z żywego ruchu
-      await ensureToken();
-      res = await call();
-    }
-    if (!res.ok) throw new Error(`${url} → HTTP ${res.status}`);
-    return res.json();
-  }
-
-
-  async function postJson(url, body) {
-    const call = () =>
-      fetch(url, {
-        method: "POST",
-        credentials: "include",
-        headers: {
-          Authorization: `Bearer ${auth.token}`,
-          "x-glofox-branch-id": auth.branchId,
-          "x-glofox-source": "dashboard",
-          Accept: "application/json, text/plain, */*",
-          "Content-Type": "application/json;charset=UTF-8",
-        },
-        body: JSON.stringify(body),
+        ...(isPost ? { body: JSON.stringify(body) } : {}),
       });
     await ensureToken();
     let res = await call();
@@ -241,33 +222,8 @@
       await ensureToken();
       res = await call();
     }
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return res.json();
-  }
-
-  // POST, po którym Glofox odpowiada PUSTYM ciałem (assigned-taxes) — res.json() by wybuchło.
-  async function postRaw(url, body) {
-    const call = () =>
-      fetch(url, {
-        method: "POST",
-        credentials: "include",
-        headers: {
-          Authorization: `Bearer ${auth.token}`,
-          "x-glofox-branch-id": auth.branchId,
-          "x-glofox-source": "dashboard",
-          Accept: "application/json, text/plain, */*",
-          "Content-Type": "application/json;charset=UTF-8",
-        },
-        body: JSON.stringify(body),
-      });
-    await ensureToken();
-    let res = await call();
-    if (res.status === 401) {
-      auth.token = "";
-      await ensureToken();
-      res = await call();
-    }
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) throw new Error(`${isPost ? "" : url + " → "}HTTP ${res.status}`);
+    if (!raw) return res.json();
     const txt = await res.text();
     try {
       return txt ? JSON.parse(txt) : null;
@@ -275,6 +231,9 @@
       return null;
     }
   }
+  const getJson = (url) => request("GET", url);
+  const postJson = (url, body) => request("POST", url, body);
+  const postRaw = (url, body) => request("POST", url, body, true);
 
   // --- 2. Stany NA ŻYWO ---------------------------------------------------
   function indexLive(raw) {
