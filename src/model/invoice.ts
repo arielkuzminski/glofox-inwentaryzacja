@@ -106,6 +106,9 @@ function hasSupplier(text: string, name: RegExp, nip: string): boolean {
   return false;
 }
 
+/** Wiersz, który wygląda na pozycję, a nie pasuje do wzorca — nigdy nie pomijamy go po cichu. */
+const unrecognizedRow = (line: string) => `Nierozpoznany wiersz: ${line}`;
+
 const isPieces = (unit: string) => /^szt\.?$/i.test(unit.trim());
 
 /** Wiersze tekstu, bez pustych. */
@@ -182,11 +185,13 @@ function validate(inv: Omit<ParsedInvoice, "warnings">): string[] {
 function finish(
   base: Omit<ParsedInvoice, "warnings" | "totals" | "vatBreakdown" | "payable">,
   summary: Summary,
+  /** Ostrzeżenia zebrane przy czytaniu (np. nierozpoznane wiersze) — idą na początek listy. */
+  pre: string[],
   extra: (inv: Omit<ParsedInvoice, "warnings">) => string[] = () => []
 ): ParsedInvoice {
   const totals = summary.totals ?? { net: 0, vat: 0, gross: 0 };
   const inv = { ...base, totals, vatBreakdown: summary.vatBreakdown, payable: summary.payable };
-  const warnings = validate(inv);
+  const warnings = [...pre, ...validate(inv)];
   if (!summary.totals) warnings.unshift("Nie znaleziono podsumowania „Razem” na fakturze.");
   warnings.push(...extra(inv));
   return { ...inv, warnings };
@@ -197,6 +202,8 @@ function finish(
 const TREC_ROW = new RegExp(
   String.raw`^(\d{1,3})\s+(.*?)\s*(\d{4} \d{2} \d{2})\s+(\d+,\d{3})\s+(\S+)\s+(${NUM})\s+(\d{1,2})\s+(${NUM})\s+(${NUM})\s+(${NUM})$`
 );
+/** Linia zaczynająca się od Lp i zawierająca kod CN — wygląda jak pozycja. */
+const TREC_CANDIDATE = /^\d{1,3}\s.*\b\d{4} \d{2} \d{2}\b/;
 const TREC_STOP = /^(Lp\b|Ciąg dalszy|InsERT|według stawki|Podatek|Podstawowy|Razem|Słownie|Wykaz opakowań)/;
 
 const trecBodypak: InvoiceParser = {
@@ -218,9 +225,13 @@ const trecBodypak: InvoiceParser = {
     const depStart = lines.findIndex((l) => /^Wykaz opakowa/.test(l));
     const body = depStart >= 0 ? lines.slice(0, depStart) : lines;
 
+    const unrec: string[] = [];
     for (let i = 0; i < body.length; i++) {
       const m = body[i].match(TREC_ROW);
-      if (!m) continue;
+      if (!m) {
+        if (TREC_CANDIDATE.test(body[i])) unrec.push(unrecognizedRow(body[i]));
+        continue;
+      }
       let name = m[2].trim();
       const next = body[i + 1];
       if (next !== undefined && !TREC_STOP.test(next) && !TREC_ROW.test(next)) {
@@ -254,7 +265,8 @@ const trecBodypak: InvoiceParser = {
 
     return finish(
       { parserId: this.id, invoiceNo, issueDate, supplier: this.supplier, lines: items, deposits },
-      parseSummary(body)
+      parseSummary(body),
+      unrec
     );
   },
 };
@@ -264,6 +276,10 @@ const trecBodypak: InvoiceParser = {
 const DZIK_ROW = new RegExp(
   String.raw`^(\d{1,3})\s*(\S+)\s+(\d{13})\s+(${QTY})\s+(\S+)\s+(${NUM})\s+(${NUM})\s+(\d{1,2})%$`
 );
+/** Wiersz z Lp, kodem i 12–14 cyframi (EAN) — wygląda jak pozycja. */
+const DZIK_CANDIDATE = /^\d{1,3}\s*\S+\s+\d{12,14}\b/;
+const DZIK_STOP =
+  /^(Comarch|Strona|Forma płatności|Przedmiot kaucji|Kod Cena|Lp\.|Nazwa towaru|netto|Sprzedawca|Faktura|Razem|W tym|nr\s)/;
 const DZIK_DEP_ROW = new RegExp(
   String.raw`^(\d{1,2})\s+(\S+)\s+(?:(\d{13})\s+)?(${NUM})\s+(\S+)\s+(${NUM})\s+(${NUM})$`
 );
@@ -284,13 +300,23 @@ const wkDzik: InvoiceParser = {
     const depStart = lines.findIndex((l) => /^Przedmiot kaucji/.test(l));
     const body = depStart >= 0 ? lines.slice(0, depStart) : lines;
 
+    const unrec: string[] = [];
     for (let i = 0; i < body.length; i++) {
       const m = body[i].match(DZIK_ROW);
-      if (!m) continue;
+      if (!m) {
+        if (DZIK_CANDIDATE.test(body[i])) unrec.push(unrecognizedRow(body[i]));
+        continue;
+      }
+      // nazwa: linia pod wierszem + (rzadko) 1–2 linie łamania, aż do kolejnej pozycji/stopki
+      const nameParts = [body[i + 1] ?? ""];
+      for (let k = i + 2; k <= i + 3 && k < body.length; k++) {
+        if (DZIK_STOP.test(body[k]) || DZIK_ROW.test(body[k]) || DZIK_CANDIDATE.test(body[k])) break;
+        nameParts.push(body[k]);
+      }
       const unit = m[5];
       items.push({
         lp: Number(m[1]),
-        name: body[i + 1] ?? "",
+        name: nameParts.join(" ").replace(/\s+/g, " ").trim(),
         cn: null,
         sku: m[2],
         ean: m[3],
@@ -324,6 +350,7 @@ const wkDzik: InvoiceParser = {
       { parserId: this.id, invoiceNo, issueDate, supplier: this.supplier, lines: items, deposits },
       // „Razem do zapłaty” leży za sekcją kaucji, rozbicie VAT przed nią
       parseSummary(lines),
+      unrec,
       (inv) => {
         // liczba opakowań w kaucji = suma ilości wierszy towarowych o tej pojemności (gdy są sztukowe)
         const w: string[] = [];
@@ -349,7 +376,11 @@ const wkDzik: InvoiceParser = {
 const SFD_ROW = new RegExp(
   String.raw`^(\d{8,10})\s+(${QTY})\s+(\S+)\s+(${NUM})\s+(${NUM})\s+(\d{1,2})%$`
 );
-const SFD_BATCH = /^(\d{2})\.(\d{2})\.(\d{4})\s+(.+?)\s+(\d+)(?:\s+\S*)?$/;
+/** Partia = wszystko między datą ważności a ostatnią liczbą (ilością); może mieć spacje, „/”, „-”. */
+const SFD_BATCH = /^(\d{2})\.(\d{2})\.(\d{4})\s+(.+)\s+(\d+)$/;
+/** Ciąg kodu kreskowego za ilością (np. „u(9AC83H*RQMTOO(”) — zawsze zawiera „(” lub „*”. */
+const SFD_BARCODE_TAIL = /\s+\S*[(*]\S*$/;
+const SFD_CANDIDATE = /^\d{8,10}\s+\d/;
 
 const sfd: InvoiceParser = {
   id: "sfd",
@@ -367,12 +398,19 @@ const sfd: InvoiceParser = {
     const depStart = lines.findIndex((l) => /^Lp\.\s+Przedmiot kaucji/.test(l));
     const body = depStart >= 0 ? lines.slice(0, depStart) : lines;
 
+    const unrec: string[] = [];
     for (let i = 0; i < body.length; i++) {
       const m = body[i].match(SFD_ROW);
-      if (!m) continue;
+      if (!m) {
+        if (SFD_CANDIDATE.test(body[i])) unrec.push(unrecognizedRow(body[i]));
+        continue;
+      }
       // pod wierszem: „Lp nazwa…” + dalsze linie nazwy aż do nagłówka partii
       const lpLine = body[i + 1]?.match(/^(\d{1,3})\s+(.+)$/);
-      if (!lpLine) continue;
+      if (!lpLine) {
+        unrec.push(unrecognizedRow(body[i]));
+        continue;
+      }
       const nameParts = [lpLine[2]];
       let j = i + 2;
       while (j < body.length && !/^Data Partia/.test(body[j]) && !SFD_ROW.test(body[j])) {
@@ -382,7 +420,7 @@ const sfd: InvoiceParser = {
       const batches: InvoiceBatch[] = [];
       if (j < body.length && /^Data Partia/.test(body[j])) {
         for (j++; j < body.length; j++) {
-          const b = body[j].match(SFD_BATCH);
+          const b = body[j].replace(SFD_BARCODE_TAIL, "").match(SFD_BATCH);
           if (!b) break;
           batches.push({ batch: b[4], expiry: isoFromPl(b[1], b[2], b[3]), qty: Number(b[5]) });
         }
@@ -420,6 +458,7 @@ const sfd: InvoiceParser = {
     return finish(
       { parserId: this.id, invoiceNo, issueDate, supplier: this.supplier, lines: items, deposits },
       parseSummary(lines),
+      unrec,
       (inv) => {
         const w: string[] = [];
         const kaucyjne = inv.lines.filter((l) => /KAUCJA/i.test(l.name)).reduce((s, l) => s + l.qty, 0);
