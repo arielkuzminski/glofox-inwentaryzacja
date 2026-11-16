@@ -44,4 +44,22 @@ describe("VatAuditView", () => {
     );
     expect(container.textContent).toContain("Brak produktów bez VAT");
   });
+
+  it("pokazuje licznik stawek z wcześniejszego snapshotu (vatStale)", () => {
+    const { container } = render(
+      <VatAuditView
+        catalog={[
+          prod("1", "Cola", { vatRate: 23, vatName: "VAT 23%", vatStale: true }),
+          prod("2", "Fanta", { vatRate: 23, vatName: "VAT 23%", vatStale: true }),
+          prod("3", "Sprite", { vatRate: 8, vatName: "VAT 8%" }),
+        ]}
+      />,
+    );
+    expect(container.textContent).toContain("stawka z wcześniejszego snapshotu (vatStale): 2");
+  });
+
+  it("bez vatStale nie pokazuje licznika", () => {
+    const { container } = render(<VatAuditView catalog={[prod("1", "Cola", { vatRate: 23, vatName: "VAT 23%" })]} />);
+    expect(container.textContent).not.toContain("vatStale");
+  });
 });

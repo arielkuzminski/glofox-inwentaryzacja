@@ -39,10 +39,10 @@ interface World {
   upsertCount: number;
 }
 
-function product(id: string, name: string, stock: number, category = "snacks"): LiveProduct {
+function product(id: string, name: string, stock: number, categories: string[] = ["cat-snacks"]): LiveProduct {
   return {
     _id: id, name, description: name, created: "2026-01-01", modified: "2026-01-02",
-    _expanded: true, _categories: ["x"], category,
+    _expanded: true, _categories: categories.map((c) => ({ _id: c, name: c })), categories,
     presentations: [{ _id: `pres-${id}`, id: `V${id}`, name: "", stock, retail_price: 10, wholesale_price: 4, _toggle: true, barcode: `BC-${id}`, sku: `SKU-${id}` }],
   };
 }
@@ -244,7 +244,7 @@ describe("glofox-apply — nowe produkty (upsert + assigned-taxes + price-breakd
     const sent = up[0].body;
     for (const k of ["_id", "created", "modified", "_expanded", "_categories"]) expect(k in sent).toBe(false);
     expect(sent.name).toBe(np.name);
-    expect(sent.category).toBe("snacks"); // reszta pól sąsiada zachowana
+    expect(sent.categories).toEqual(["cat-snacks"]); // reszta pól sąsiada zachowana
     expect(sent.presentations).toHaveLength(1);
     expect(sent.presentations[0]).toMatchObject({ stock: 12, retail_price: 9.99, wholesale_price: 0 });
     expect("_id" in sent.presentations[0]).toBe(false);
@@ -542,10 +542,10 @@ describe("#5 produkt wzorcowy (neighbor)", () => {
     installMocks(w, v2([], { newProducts: [{ ...base, name: "5900000000099 Cola Zero 500ml" }] }));
     await runAndConfirm();
     expect(upserts(w)).toHaveLength(1);
-    expect(upserts(w)[0].body.category).toBe("snacks");
+    expect(upserts(w)[0].body.categories).toEqual(["cat-snacks"]);
 
     const w2 = newWorld();
-    w2.live.set("C2", product("C2", "5900000000100 Cola Light 330ml", 3, "drinks"));
+    w2.live.set("C2", product("C2", "5900000000100 Cola Light 330ml", 3, ["cat-drinks"]));
     closeModal();
     installMocks(w2, v2([], { newProducts: [{ ...base, name: "5900000000099 Cola Zero 500ml" }] }));
     const text = await runAndConfirm();
@@ -646,5 +646,62 @@ describe("#8 walidacja wartości z pliku", () => {
     installMocks(w2, v1([{ productId: "A", presentationId: "VA", name: "Cola", was: 20, will: 15 }], { branchId: "BR1" }));
     await open();
     expect(newText()).not.toContain("branchId");
+  });
+});
+
+
+describe("runda 13: kategorie jako zbiór `categories` i duplikat ≠ niepowodzenie", () => {
+  const base = { price: 9.99, stock: 12, vatRate: 23 };
+
+  it("kandydaci tej samej marki z tym samym ZBIOREM kategorii (kolejność bez znaczenia) = jednoznaczne", async () => {
+    const w = newWorld();
+    w.live.get("A")!.categories = ["c1", "c2"];
+    w.live.set("C2", product("C2", "5900000000100 Cola Light 330ml", 3, ["c2", "c1"]));
+    installMocks(w, v2([], { newProducts: [{ ...base, name: "5900000000099 Cola Zero 500ml" }] }));
+    await runAndConfirm();
+    expect(upserts(w)).toHaveLength(1);
+    expect(new Set(upserts(w)[0].body.categories)).toEqual(new Set(["c1", "c2"]));
+  });
+
+  it("kandydaci z różnymi zbiorami kategorii (też podzbiór) = niejednoznaczne, nie zakłada", async () => {
+    const w = newWorld();
+    w.live.get("A")!.categories = ["c1", "c2"];
+    w.live.set("C2", product("C2", "5900000000100 Cola Light 330ml", 3, ["c1"]));
+    installMocks(w, v2([], { newProducts: [{ ...base, name: "5900000000099 Cola Zero 500ml" }] }));
+    const text = await runAndConfirm();
+    expect(upserts(w)).toHaveLength(0);
+    expect(text).toContain("niejednoznaczna kategoria");
+  });
+
+  it("opcjonalne np.categories zawęża kandydatów do tego zbioru", async () => {
+    const w = newWorld();
+    w.live.set("C2", product("C2", "5900000000100 Cola Light 330ml", 3, ["cat-drinks"]));
+    installMocks(w, v2([], { newProducts: [{ ...base, name: "5900000000099 Cola Zero 500ml", categories: ["cat-drinks"] }] }));
+    await runAndConfirm();
+    expect(upserts(w)[0].body.categories).toEqual(["cat-drinks"]);
+  });
+
+  it("pominięty duplikat to osobna kategoria raportu i NIE blokuje statusu „zakończona”", async () => {
+    const w = newWorld();
+    w.live.set("D", product("D", "Baton stary 5900000000099", 3));
+    const np = { ...base, name: "5900000000099 Nowy Baton 50g", ean: "5900000000099", neighborProductId: "A" };
+    installMocks(w, v2([delta("A", "Cola", 5)], { batchId: "B-DUPSKIP", newProducts: [np] }));
+    const text = await runAndConfirm();
+    expect(upserts(w)).toHaveLength(1); // tylko delta A
+    expect(text).toContain("Pominięte jako duplikat: 1");
+    expect(text).toContain("już istnieje");
+    expect(text).not.toMatch(/✗[^✗]*już istnieje/); // nie jest błędem
+    expect(ls("glofox-apply-batches")).toContain("B-DUPSKIP");
+    expect(ls("glofox-apply-wip")).not.toContain("B-DUPSKIP");
+  });
+
+  it("prawdziwy błąd nowego produktu nadal zostawia partię „w toku”", async () => {
+    const w = newWorld();
+    w.failAssigned = true;
+    const np = { ...base, name: "5900000000099 Nowy Baton 50g", ean: "5900000000099", neighborProductId: "A" };
+    installMocks(w, v2([delta("A", "Cola", 5)], { batchId: "B-REALFAIL", newProducts: [np] }));
+    await runAndConfirm();
+    expect(ls("glofox-apply-batches")).not.toContain("B-REALFAIL");
+    expect(ls("glofox-apply-wip")).toContain("B-REALFAIL");
   });
 });

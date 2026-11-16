@@ -25,6 +25,8 @@ export interface VatAuditResult {
   unknown: VatItemRef[];
   /** Wyjątki bez VAT (kaucje) — poza audytem. */
   exceptions: VatItemRef[];
+  /** Produkty ze stawką z wcześniejszego snapshotu (vatStale) — liczone też w withVat/withoutVat. */
+  stale: VatItemRef[];
 }
 
 function normalize(name: string): string {
@@ -44,13 +46,16 @@ export function isVatExempt(name: string): boolean {
 }
 
 export function auditVat(catalog: Product[]): VatAuditResult {
-  const out: VatAuditResult = { withoutVat: [], withVat: {}, unknown: [], exceptions: [] };
+  const out: VatAuditResult = { withoutVat: [], withVat: {}, unknown: [], exceptions: [], stale: [] };
   for (const p of catalog) {
     const ref = { productId: p.productId, name: p.name };
     if (isVatExempt(p.name)) out.exceptions.push(ref);
     else if (p.vatError || p.vatRate === undefined) out.unknown.push(ref);
-    else if (p.vatRate === null) out.withoutVat.push(ref);
-    else out.withVat[p.vatRate] = (out.withVat[p.vatRate] ?? 0) + 1;
+    else {
+      if (p.vatRate === null) out.withoutVat.push(ref);
+      else out.withVat[p.vatRate] = (out.withVat[p.vatRate] ?? 0) + 1;
+      if (p.vatStale) out.stale.push(ref);
+    }
   }
   return out;
 }

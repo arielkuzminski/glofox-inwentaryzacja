@@ -139,7 +139,9 @@
     const sizes = [...p.sizes].map(([u, n]) => u + n).sort().join(",");
     return (p.kaucja ? "k" : "-") + "|" + sizes + "|" + p.tokens.slice().sort().join(" ");
   }
-  const catKey = (p) => String(p.category != null ? p.category : JSON.stringify(p._categories != null ? p._categories : ""));
+  // Kategorie produktu to ZBIÓR id w polu `categories` (tablica; `_categories` to rozwinięte obiekty).
+  const catSet = (v) => (Array.isArray(v) ? v.map(String).sort() : []);
+  const catKey = (p) => JSON.stringify(catSet(p.categories));
 
   // --- Auth: token z ŻYWEGO ruchu Glofox -------------------------------
   // Glofox trzyma świeży token w pamięci (refresh flow); localStorage bywa
@@ -516,6 +518,7 @@
     let newPhaseError = "";
     let controlError = "";
     const created = [];
+    const skippedDup = []; // duplikat to osobna kategoria raportu — nie psuje statusu „zakończona”
     let bad = [];
     try {
       // Odczyt listy przed zapisem (tryb spisu: obiekt do wysyłki ma być najświeższy i pełny).
@@ -571,7 +574,10 @@
             const dup = [...live2.values()].find(
               (p) => (npEan && extractEan(p.name || "") === npEan) || (npKey && dupKey(p.name) === npKey),
             );
-            if (dup) throw new Error("już istnieje w Glofoxie (" + dup.name + ") — pominięto");
+            if (dup) {
+              skippedDup.push(np.name + ": już istnieje w Glofoxie (" + dup.name + ") — pominięto jako duplikat");
+              continue;
+            }
             const matches = taxList.filter((t) => Number(t.rate) === Number(np.vatRate));
             if (!matches.length) throw new Error("brak stawki VAT " + np.vatRate + "% w Glofoxie");
             if (matches.length > 1) {
@@ -587,7 +593,7 @@
             } else {
               const brand = parseName(np.name).tokens[0];
               let cands = brand ? [...live2.values()].filter((p) => parseName(p.name).tokens[0] === brand) : [];
-              if (np.category != null) cands = cands.filter((p) => catKey(p) === String(np.category));
+              if (Array.isArray(np.categories)) cands = cands.filter((p) => catKey(p) === JSON.stringify(catSet(np.categories)));
               if (!cands.length) throw new Error("brak produktu wzorcowego — wskaż neighborProductId");
               if (new Set(cands.map(catKey)).size > 1) {
                 throw new Error("niejednoznaczna kategoria produktów tej marki — wskaż neighborProductId");
@@ -659,7 +665,7 @@
       const writtenCount = toWrite.filter((r) => r.written).length;
       const stockFailed = toWrite.length - writtenCount;
       const ok = writtenCount - bad.length;
-      const allOk = !controlError && !newPhaseError && stockFailed === 0 && bad.length === 0 && created.length === newProds.length;
+      const allOk = !controlError && !newPhaseError && stockFailed === 0 && bad.length === 0 && created.length + skippedDup.length === newProds.length;
       scroller.appendChild(el("p",
         (controlError ? "Zapisano (bez kontroli): " + writtenCount : "Zapisano i sprawdzono: " + ok) +
           " z " + toWrite.length + " produktów" +
@@ -668,6 +674,10 @@
       const skippedSaved = alreadySaved().length;
       if (skippedSaved) {
         scroller.appendChild(el("p", "Pominięto (już zapisane wcześniej): " + skippedSaved, "padding:2px 12px;margin:0;color:#0a5aa6"));
+      }
+      if (skippedDup.length) {
+        scroller.appendChild(el("p", "Pominięte jako duplikat: " + skippedDup.length, "padding:2px 12px;margin:0;color:#0a5aa6"));
+        for (const line of skippedDup) scroller.appendChild(el("p", "↷ " + line, "padding:0 12px 0 24px;margin:0;color:#0a5aa6;font-size:12px"));
       }
       if (controlError) {
         scroller.appendChild(el("p", "✗ Kontrolny odczyt nie powiódł się: " + controlError + ". Sprawdź stany w Glofoxie ręcznie — zapisy wyżej poszły.", "padding:2px 12px;margin:0;color:#b00020"));
