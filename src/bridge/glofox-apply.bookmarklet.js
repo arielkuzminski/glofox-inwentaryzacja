@@ -80,6 +80,35 @@
       /* noop */
     }
   }
+  // LOG zapisanych wierszy (dostawy): ostrzeżenie „wygląda na już zapisane”, gdy plik z INNYM batchId
+  // niesie ten sam produkt + wariant + deltę (np. faktura zaimportowana ponownie z innym zestawem wierszy).
+  // TTL 7 dni, max 500 wpisów. Wpisy starsze niż SOFT_AGE_MS są tylko oznaczane (bez domyślnego pominięcia).
+  const LOG_KEY = "glofox-apply-log";
+  const LOG_TTL_MS = 7 * 24 * 3600 * 1000;
+  const LOG_MAX = 500;
+  const SOFT_AGE_MS = 24 * 3600 * 1000;
+  function readLog() {
+    const now = Date.now();
+    return readList(LOG_KEY).filter((e) => e && typeof e.at === "number" && now - e.at <= LOG_TTL_MS);
+  }
+  function appendLog(e) {
+    try {
+      const a = readLog();
+      a.push(e);
+      localStorage.setItem(LOG_KEY, JSON.stringify(a.slice(-LOG_MAX)));
+    } catch (err) {
+      /* brak localStorage — tylko ostrzeżenie przepadnie */
+    }
+  }
+  function ago(ms) {
+    const min = Math.floor(ms / 60000);
+    if (min < 1) return "przed chwilą";
+    if (min < 60) return min + " min temu";
+    const h = Math.floor(ms / 3600000);
+    if (h < 48) return h + " h temu";
+    return Math.floor(h / 24) + " dni temu";
+  }
+  const normS = (v) => (typeof v === "string" ? v.trim().toLowerCase() : "");
   const batchDone = (id) => !!id && readList(BATCH_KEY).indexOf(id) >= 0;
   let includeSaved = false; // „zapisz mimo to całość” (świadomy wybór)
   if (plan.batchId && batchDone(plan.batchId)) {
@@ -372,10 +401,40 @@
     }
   }
   const newProds = Array.isArray(plan.newProducts) ? plan.newProducts : [];
+  // „Wygląda na już zapisane”: ten sam produkt+wariant+delta w logu z INNEJ partii. invoiceNo/supplier
+  // z pliku czytamy defensywnie: gdy obie strony je mają i faktury się różnią, to nie ten sam zapis.
+  const planInvoice = normS(plan.invoiceNo);
+  const planSupplier = normS(plan.supplier);
+  function findSuspect(r) {
+    const now = Date.now();
+    let best = null;
+    for (const e of readLog()) {
+      if (e.productId !== r.it.productId || String(e.presentationId) !== String(r.it.presentationId) || e.delta !== r.delta) continue;
+      if (plan.batchId && e.batchId === plan.batchId) continue; // ta sama partia → idempotencja wierszy
+      const ei = normS(e.invoiceNo);
+      const es = normS(e.supplier);
+      if (planInvoice && ei && planInvoice !== ei) continue; // inna faktura: ta sama ilość jest legalna
+      if (planInvoice && ei && planSupplier && es && planSupplier !== es) continue; // ten sam numer, inny dostawca
+      const strong = !!planInvoice && !!ei;
+      const cand = { entry: e, age: now - e.at, strong };
+      if (!best || (cand.strong && !best.strong) || (cand.strong === best.strong && cand.age < best.age)) best = cand;
+    }
+    return best;
+  }
+  for (const r of rows) {
+    if (!r.isDelta || r.delta === 0) continue;
+    const sus = findSuspect(r);
+    if (sus) {
+      r.suspect = sus;
+      // młody wpis albo ta sama faktura → domyślnie pomiń; starszy (≥ 24 h) → tylko oznacz
+      r.skipSuspect = sus.strong || sus.age < SOFT_AGE_MS;
+    }
+  }
   let skipSaved = !includeSaved;
   const isSaved = (r) => skipSaved && !!r.key && savedKeys.has(r.key);
   const changed = () => rows.filter((r) => r.delta !== 0);
-  const writable = () => changed().filter((r) => !isSaved(r));
+  const writable = () => changed().filter((r) => !isSaved(r) && !r.skipSuspect);
+  const suspectRows = () => changed().filter((r) => r.suspect && !isSaved(r));
   const alreadySaved = () => changed().filter(isSaved);
   const same = rows.length - changed().length;
 
@@ -485,7 +544,50 @@
     box.insertBefore(savedNote, scroller);
   }
 
-  if (!writable().length && !newProds.length && !overrideBtn) {
+  const suspects = suspectRows();
+  if (suspects.length) {
+    const sbox = el("div", null, "font-size:12px;color:#a65d00;border:1px solid #e6c27a;border-radius:6px;padding:8px");
+    sbox.appendChild(el("div",
+      "⚠ Wygląda na już zapisane: ten sam produkt i ilość zostały zapisane niedawno z innej partii. Zaznaczone wiersze pominę; odznacz, żeby zapisać mimo to.",
+      "font-weight:600;margin-bottom:4px"));
+    const boxes = [];
+    const refreshAll = () => {
+      renderInfo();
+      renderTable();
+      refreshGo();
+    };
+    for (const r of suspects) {
+      const label = el("div", null, "display:block;margin:2px 0"); // div, nie <label>: bez podwójnego przełączenia
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = !!r.skipSuspect;
+      cb.setAttribute("aria-label", "Pomiń " + r.it.name);
+      cb.addEventListener("change", () => {
+        r.skipSuspect = cb.checked;
+        refreshAll();
+      });
+      boxes.push([r, cb]);
+      label.appendChild(cb);
+      label.appendChild(document.createTextNode(
+        " " + r.it.name + " " + sign(r.delta) + " — wygląda na już zapisane " + ago(r.suspect.age) +
+          (r.suspect.strong ? " (ta sama faktura)" : "") + " (partia " + (r.suspect.entry.batchId || "?") + ")"));
+      sbox.appendChild(label);
+    }
+    const setAll = (skip) => {
+      for (const [r, cb] of boxes) {
+        r.skipSuspect = skip;
+        cb.checked = skip;
+      }
+      refreshAll();
+    };
+    const brow = el("div", null, "display:flex;gap:8px;margin-top:6px");
+    brow.appendChild(btn("Pomiń wszystkie podejrzane", "#a65d00", () => setAll(true)));
+    brow.appendChild(btn("Zapisz wszystkie", "#555", () => setAll(false)));
+    sbox.appendChild(brow);
+    box.insertBefore(sbox, scroller);
+  }
+
+  if (!writable().length && !newProds.length && !overrideBtn && !suspects.length) {
     scroller.appendChild(el("p",
       invalid.length ? "Nic do zapisania — wszystkie wiersze zostały odrzucone." : "Nic do zapisania — spis zgadza się ze stanem w Glofoxie.",
       "padding:12px;margin:0"));
@@ -548,6 +650,17 @@
           await postJson(UPSERT_URL, p);
           r.written = true;
           if (r.key) addToList(ROWS_KEY, r.key, 5000); // wiersz zapisany — retry go pominie
+          if (r.isDelta) {
+            appendLog({
+              productId: r.it.productId,
+              presentationId: String(r.it.presentationId),
+              delta: r.delta,
+              batchId: plan.batchId,
+              at: Date.now(),
+              invoiceNo: typeof plan.invoiceNo === "string" ? plan.invoiceNo : undefined,
+              supplier: typeof plan.supplier === "string" ? plan.supplier : undefined,
+            });
+          }
         } catch (e) {
           failed.push(r.it.name + ": " + (e && e.message ? e.message : e));
         }
@@ -671,9 +784,17 @@
           " z " + toWrite.length + " produktów" +
           (newProds.length ? "; nowych założonych z VAT: " + created.length + " z " + newProds.length : "") + ".",
         "padding:12px 12px 0;margin:0;font-weight:700;color:" + (allOk ? "#0a7a2f" : "#b00020")));
-      const skippedSaved = alreadySaved().length;
-      if (skippedSaved) {
-        scroller.appendChild(el("p", "Pominięto (już zapisane wcześniej): " + skippedSaved, "padding:2px 12px;margin:0;color:#0a5aa6"));
+      // Pominięte jako już zapisane: wiersze z tej samej partii (idempotencja) + „wygląda na już zapisane”.
+      const skippedRows = [];
+      for (const r of changed()) {
+        if (isSaved(r)) skippedRows.push([r, "partia już zapisana"]);
+        else if (r.skipSuspect) skippedRows.push([r, "wygląda na już zapisane " + ago(r.suspect.age)]);
+      }
+      if (skippedRows.length) {
+        scroller.appendChild(el("p", "Pominięte jako już zapisane: " + skippedRows.length, "padding:2px 12px;margin:0;color:#0a5aa6"));
+        for (const [r, why] of skippedRows) {
+          scroller.appendChild(el("p", "↷ " + r.it.name + " " + sign(r.delta) + " (" + why + ")", "padding:0 12px 0 24px;margin:0;color:#0a5aa6;font-size:12px"));
+        }
       }
       if (skippedDup.length) {
         scroller.appendChild(el("p", "Pominięte jako duplikat: " + skippedDup.length, "padding:2px 12px;margin:0;color:#0a5aa6"));
