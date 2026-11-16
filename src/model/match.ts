@@ -48,7 +48,9 @@ function foldDiacritics(s: string): string {
 const K_RE = /[[(]\s*k\s*[\])]/i;
 const SIZE_RE = /(\d+(?:[.,]\d+)?)\s*(ml|kg|mg|g|l|szt|caps|cap|tabs|tab|iu)(?![a-z0-9])/g;
 /** Słowa bez znaczenia dla tożsamości produktu (opis opakowania). */
-const NOISE = new Set(["jar", "szt", "pet", "can", "woda"]);
+const NOISE = new Set(["jar", "szt"]);
+/** Dodatkowy szum tylko w rankingu (opakowanie i rodzaj towaru); normalizeForMatch go NIE usuwa. */
+const RANK_NOISE = new Set(["pet", "can", "woda"]);
 /** „X12", „X6" — liczba sztuk w zgrzewce, nie tożsamość produktu. */
 const PACK_RE = /^x\d+$/;
 /** DRS (system kaucyjny) na fakturze = wariant [k] w katalogu. */
@@ -61,15 +63,19 @@ interface Parsed {
   kaucja: boolean;
 }
 
-function parse(name: string): Parsed {
+/**
+ * `forRank` włącza reguły tylko dla dopasowania faktury (DRS=[k], litry→ml, X12, PET/CAN);
+ * normalizeForMatch zostaje stabilne — kopia jego logiki siedzi w bookmarkletcie (pilnuje jej test).
+ */
+function parse(name: string, forRank = false): Parsed {
   let s = foldDiacritics(stripEan(name)).toLowerCase();
-  const kaucja = K_RE.test(s) || DRS_RE.test(s);
+  const kaucja = K_RE.test(s) || (forRank && DRS_RE.test(s));
   s = s.replace(new RegExp(K_RE.source, "gi"), " ");
   const sizes = new Map<string, string>();
   s = s.replace(SIZE_RE, (_m, num: string, unit: string) => {
     const n = num.replace(",", ".");
     // litry sprowadzamy do ml, żeby „0.75L" = „750ml"
-    if (unit === "l") sizes.set("ml", String(Math.round(Number(n) * 1000)));
+    if (forRank && unit === "l") sizes.set("ml", String(Math.round(Number(n) * 1000)));
     else {
       const u = unit === "caps" ? "cap" : unit === "tabs" ? "tab" : unit;
       sizes.set(u, n.replace(/^0+(?=\d)/, ""));
@@ -77,13 +83,17 @@ function parse(name: string): Parsed {
     return " ";
   });
   // gołe liczby dziesiętne bez jednostki („0.5", „1.5") w nazwie napoju = litry
-  s = s.replace(/(?<![\w.,])(\d+[.,]\d+)(?![\w.,])/g, (_m, num: string) => {
-    if (!sizes.has("ml")) sizes.set("ml", String(Math.round(Number(num.replace(",", ".")) * 1000)));
-    return " ";
-  });
+  if (forRank) {
+    s = s.replace(/(?<![\w.,])(\d+[.,]\d+)(?![\w.,])/g, (_m, num: string) => {
+      if (!sizes.has("ml")) sizes.set("ml", String(Math.round(Number(num.replace(",", ".")) * 1000)));
+      return " ";
+    });
+  }
   const tokens = s
     .split(/[^a-z0-9]+/)
-    .filter((t) => t && !NOISE.has(t) && !PACK_RE.test(t) && t !== "drs");
+    .filter(
+      (t) => t && !NOISE.has(t) && !(forRank && (RANK_NOISE.has(t) || PACK_RE.test(t) || t === "drs")),
+    );
   return { tokens, sizes, kaucja };
 }
 
@@ -249,11 +259,11 @@ export function rankMatches(
 ): Match[] {
   const name = typeof line === "string" ? line : line.name;
   const ean = (typeof line === "string" ? null : line.ean) ?? extractEan(name);
-  const parsedLine = parse(name);
+  const parsedLine = parse(name, true);
   const out: Match[] = [];
 
   for (const p of catalog) {
-    const catParsed = parse(p.name);
+    const catParsed = parse(p.name, true);
     const byEan = ean !== null && extractEan(p.name) === ean;
     const cmp = byEan ? { score: 1, confidence: "high" as const } : compare(parsedLine, catParsed);
     if (cmp.score <= 0) continue;
