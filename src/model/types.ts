@@ -68,8 +68,12 @@ export interface LedgerEvent {
   /** Kto sprzedał (sold_by) — wypełniane dla SALES_IMPORT. */
   staffId?: string;
   note?: string;
-  /** Pochodzenie: capturedAt snapshotu, "manual", itd. — ślad audytu. */
+  /** Pochodzenie: capturedAt snapshotu, "manual", "invoice" (dostawa z faktury) itd. — ślad audytu. */
   source: string;
+  /** Numer faktury dostawy (source "invoice"); starsze pliki go nie mają. */
+  invoiceNo?: string;
+  /** Dostawca z faktury; starsze pliki go nie mają. */
+  supplier?: string;
 }
 
 export interface AuditLine {
