@@ -48,37 +48,98 @@
 
   // --- Ochrona przed podwójnym zapisem (dostawy, schemaVersion 2) --------
   // Dostawa to PRZYROST — wczytanie tego samego pliku drugi raz podwoiłoby stany.
-  // Zapisane partie pamiętamy w localStorage app.glofox.com (per przeglądarka).
+  // W localStorage app.glofox.com (per przeglądarka) pamiętamy:
+  //   BATCH_KEY — partie ZAKOŃCZONE (wszystko zapisane i sprawdzone),
+  //   WIP_KEY   — partie W TOKU (zapamiętane PRZED pierwszym upsertem; zostają, gdy cokolwiek padło),
+  //   ROWS_KEY  — klucze zapisanych wierszy "batchId::productId::presentationId[#n]".
+  // Ponowne wczytanie pliku pomija już zapisane wiersze i dopisuje tylko brakujące.
   const BATCH_KEY = "glofox-apply-batches";
-  function batchSeen(id) {
+  const WIP_KEY = "glofox-apply-wip";
+  const ROWS_KEY = "glofox-apply-rows";
+  function readList(key) {
     try {
-      return !!id && (JSON.parse(localStorage.getItem(BATCH_KEY) || "[]") || []).indexOf(id) >= 0;
+      const a = JSON.parse(localStorage.getItem(key) || "[]");
+      return Array.isArray(a) ? a : [];
     } catch (e) {
-      return false;
+      return [];
     }
   }
-  function rememberBatch(id) {
+  function addToList(key, v, max) {
     try {
-      if (!id) return;
-      const a = JSON.parse(localStorage.getItem(BATCH_KEY) || "[]") || [];
-      a.push(id);
-      localStorage.setItem(BATCH_KEY, JSON.stringify(a.slice(-200)));
+      const a = readList(key);
+      if (a.indexOf(v) < 0) a.push(v);
+      localStorage.setItem(key, JSON.stringify(a.slice(-max)));
     } catch (e) {
       /* brak localStorage — trudno, zostaje ostrzeżenie w oknie */
     }
   }
-  if (plan.batchId && batchSeen(plan.batchId)) {
+  function removeFromList(key, v) {
+    try {
+      localStorage.setItem(key, JSON.stringify(readList(key).filter((x) => x !== v)));
+    } catch (e) {
+      /* noop */
+    }
+  }
+  const batchDone = (id) => !!id && readList(BATCH_KEY).indexOf(id) >= 0;
+  let includeSaved = false; // „zapisz mimo to całość” (świadomy wybór)
+  if (plan.batchId && batchDone(plan.batchId)) {
     // OK = przerwij (bezpieczniej), Anuluj = zapisz mimo to.
     if (
       confirm(
-        "glofox-apply: ta partia (" + plan.batchId + ") była już zapisana w tej przeglądarce.\n" +
+        "glofox-apply: ta partia (" + plan.batchId + ") była już w całości zapisana w tej przeglądarce.\n" +
           "Zapis drugi raz DOŁOŻY dostawę jeszcze raz (stany urosną dwukrotnie).\n\n" +
           "OK = przerwij (zalecane), Anuluj = zapisz mimo to.",
       )
     ) {
       return;
     }
+    includeSaved = true;
   }
+
+  // <<NORM-COPY
+  // KOPIA logiki z src/model/match.ts (parse / normalizeForMatch / extractEan) i stripEan
+  // z src/storage/franchise.ts — bookmarklet nie importuje modułów. Zgodność normalizeForMatch
+  // pilnuje test w applyBookmarklet.test.ts; zmieniasz tu → zmień tam (i odwrotnie).
+  function stripEan(name) {
+    return name.replace(/(^|\s)\d{8,14}(?=\s|$)/g, "$1").replace(/\s{2,}/g, " ").trim();
+  }
+  function extractEan(name) {
+    const m = /(^|\s)(\d{8,14})(?=\s|$)/.exec(name);
+    return m ? m[2] : null;
+  }
+  function foldDiacritics(s) {
+    return s.replace(/ł/g, "l").replace(/Ł/g, "L").normalize("NFD").replace(/\p{M}/gu, "");
+  }
+  const K_RE = /[[(]\s*k\s*[\])]/i;
+  const SIZE_RE = /(\d+(?:[.,]\d+)?)\s*(ml|kg|mg|g|l|szt|caps|cap|tabs|tab|iu)(?![a-z0-9])/g;
+  const NOISE = new Set(["jar", "szt"]);
+  function parseName(name) {
+    let s = foldDiacritics(stripEan(String(name || ""))).toLowerCase();
+    const kaucja = K_RE.test(s);
+    s = s.replace(new RegExp(K_RE.source, "gi"), " ");
+    const sizes = new Map();
+    s = s.replace(SIZE_RE, (_m, num, unit) => {
+      const u = unit === "caps" ? "cap" : unit === "tabs" ? "tab" : unit;
+      sizes.set(u, num.replace(",", ".").replace(/^0+(?=\d)/, ""));
+      return " ";
+    });
+    const tokens = s.split(/[^a-z0-9]+/).filter((t) => t && !NOISE.has(t));
+    return { tokens, sizes, kaucja };
+  }
+  function normalizeForMatch(name) {
+    return parseName(name).tokens.join(" ");
+  }
+  // NORM-COPY>>
+
+  // Klucz duplikatu: te same słowa (kolejność bez znaczenia), gramatury i znacznik kaucji.
+  // „X” i „X [k]” to RÓŻNE produkty (kaucja) — NIE są duplikatem; „80 ml” ≠ „100 ml”.
+  function dupKey(name) {
+    const p = parseName(name);
+    if (!p.tokens.length) return "";
+    const sizes = [...p.sizes].map(([u, n]) => u + n).sort().join(",");
+    return (p.kaucja ? "k" : "-") + "|" + sizes + "|" + p.tokens.slice().sort().join(" ");
+  }
+  const catKey = (p) => String(p.category != null ? p.category : JSON.stringify(p._categories != null ? p._categories : ""));
 
   // --- Auth: token z ŻYWEGO ruchu Glofox -------------------------------
   // Glofox trzyma świeży token w pamięci (refresh flow); localStorage bywa
@@ -265,9 +326,23 @@
     return;
   }
 
+  // --- Wiersze: walidacja + klucze idempotencji ----------------------------
+  const VIEW_URL = "https://app.glofox.com/products/view/";
   const rows = [];
   const missing = [];
+  const invalid = [];
+  const occ = new Map();
+  const savedKeys = new Set(readList(ROWS_KEY));
+  const signed = (n) => (n > 0 ? "+" + n : String(n));
   for (const it of plan.items) {
+    const isDelta = typeof it.delta === "number";
+    let key = "";
+    if (plan.batchId && isDelta) {
+      const base = plan.batchId + "::" + it.productId + "::" + it.presentationId;
+      const n = occ.get(base) || 0;
+      occ.set(base, n + 1);
+      key = n ? base + "#" + n : base; // ten sam wariant kilka razy w pliku = osobne klucze
+    }
     const p = live.get(it.productId);
     const pres = p && findPres(p, it.presentationId);
     if (!pres) {
@@ -275,16 +350,32 @@
       continue;
     }
     const now = Number(pres.stock ?? 0);
-    if (typeof it.delta === "number") {
+    let err = "";
+    if (isDelta) {
+      if (!Number.isInteger(it.delta)) err = "delta nie jest liczbą całkowitą (" + it.delta + ")";
+      else if (it.delta < 0 && plan.schemaVersion === 2) err = "ujemna delta w dostawie (" + it.delta + ")";
+      else if (now + it.delta < 0) err = "stan spadłby poniżej zera (" + now + " " + signed(it.delta) + ")";
+    } else if (!Number.isInteger(it.will) || it.will < 0) {
+      err = "spis musi być liczbą całkowitą ≥ 0 (" + it.will + ")";
+    }
+    if (err) {
+      invalid.push(it.name + ": " + err);
+      continue;
+    }
+    if (isDelta) {
       // Dostawa: przyrost do stanu NA ŻYWO (bez dryfu — nie zależy od snapshotu).
-      rows.push({ it, now, delta: it.delta, will: now + it.delta, drift: false, isDelta: true });
+      rows.push({ it, key, now, delta: it.delta, will: now + it.delta, drift: false, isDelta: true });
     } else {
-      rows.push({ it, now, delta: it.will - now, will: it.will, drift: now !== it.was, isDelta: false });
+      rows.push({ it, key, now, delta: it.will - now, will: it.will, drift: now !== it.was, isDelta: false });
     }
   }
   const newProds = Array.isArray(plan.newProducts) ? plan.newProducts : [];
-  const toWrite = rows.filter((r) => r.delta !== 0);
-  const same = rows.length - toWrite.length;
+  let skipSaved = !includeSaved;
+  const isSaved = (r) => skipSaved && !!r.key && savedKeys.has(r.key);
+  const changed = () => rows.filter((r) => r.delta !== 0);
+  const writable = () => changed().filter((r) => !isSaved(r));
+  const alreadySaved = () => changed().filter(isSaved);
+  const same = rows.length - changed().length;
 
   // --- 3. Podsumowanie + TAK ---------------------------------------------
   const css =
@@ -304,7 +395,7 @@
     if (style) e.style.cssText = style;
     return e;
   }
-  const sign = (n) => (n > 0 ? "+" + n : String(n));
+  const sign = signed;
   const close = () => root.remove();
 
   box.appendChild(el("h2", "Aktualizacja stanów w Glofox", "margin:0;font-size:18px"));
@@ -330,7 +421,7 @@
       head.appendChild(el("th", h, "text-align:left;padding:6px 8px;background:#f3f3f3;position:sticky;top:0"));
     }
     t.appendChild(head);
-    for (const r of toWrite) {
+    for (const r of writable()) {
       const tr = el("tr");
       const td = (v, s) => tr.appendChild(el("td", v, "padding:5px 8px;border-top:1px solid #eee;" + (s || "")));
       td(r.it.name);
@@ -343,19 +434,30 @@
     scroller.appendChild(t);
   }
 
-  const drift = toWrite.filter((r) => r.drift).length;
-  info.textContent =
-    toWrite.length + " produktów do zmiany" +
-    (newProds.length ? ", " + newProds.length + " NOWYCH produktów do założenia (z VAT)" : "") +
-    (same ? ", " + same + " bez zmiany (spis = Glofox)" : "") +
-    (missing.length ? ", " + missing.length + " nie ma w Glofoxie (pominę)" : "") +
-    (drift ? ". ⚠ W " + drift + " pozycjach stan zmienił się od snapshotu (np. sprzedaż) — sprawdź kolumnę „Było”." : ".");
+  function renderInfo() {
+    const w = writable();
+    const drift = w.filter((r) => r.drift).length;
+    info.textContent =
+      w.length + " produktów do zmiany" +
+      (newProds.length ? ", " + newProds.length + " NOWYCH produktów do założenia (z VAT)" : "") +
+      (same ? ", " + same + " bez zmiany (spis = Glofox)" : "") +
+      (missing.length ? ", " + missing.length + " nie ma w Glofoxie (pominę)" : "") +
+      (drift ? ". ⚠ W " + drift + " pozycjach stan zmienił się od snapshotu (np. sprzedaż) — sprawdź kolumnę „Było”." : ".");
+  }
+  renderInfo();
 
-  if (!toWrite.length && !newProds.length) {
-    scroller.appendChild(el("p", "Nic do zapisania — spis zgadza się ze stanem w Glofoxie.", "padding:12px;margin:0"));
-    foot.appendChild(btn("Zamknij", "#555", close));
-    document.body.appendChild(root);
-    return;
+  if (!plan.branchId) {
+    box.insertBefore(
+      el("div", "⚠ Plik nie zawiera branchId — nie mogę sprawdzić, czy to plik dla tego klubu. Upewnij się, że jesteś w dobrym klubie.",
+        "font-size:12px;color:#a65d00"),
+      scroller,
+    );
+  }
+  if (invalid.length) {
+    box.insertBefore(
+      el("div", "Odrzucone (niepoprawne wartości w pliku, nie zapiszę): " + invalid.join("; "), "font-size:12px;color:#b00020"),
+      scroller,
+    );
   }
   if (missing.length) {
     box.insertBefore(
@@ -363,6 +465,31 @@
         "font-size:12px;color:#a65d00"),
       scroller,
     );
+  }
+  let savedNote = null;
+  const overrideBtn = alreadySaved().length
+    ? btn("Zapisz mimo to całość", "#a65d00", () => {
+        skipSaved = false; // świadomy wybór: dołóż także wiersze, które już były zapisane
+        if (savedNote) savedNote.remove();
+        overrideBtn.remove();
+        renderInfo();
+        renderTable();
+        refreshGo();
+      })
+    : null;
+  if (overrideBtn) {
+    savedNote = el("div", "Wiersze już zapisane wcześniej (pominę, żeby nie dołożyć drugi raz): " +
+      alreadySaved().map((r) => r.it.name + " " + sign(r.delta)).join("; "), "font-size:12px;color:#0a5aa6");
+    box.insertBefore(savedNote, scroller);
+  }
+
+  if (!writable().length && !newProds.length && !overrideBtn) {
+    scroller.appendChild(el("p",
+      invalid.length ? "Nic do zapisania — wszystkie wiersze zostały odrzucone." : "Nic do zapisania — spis zgadza się ze stanem w Glofoxie.",
+      "padding:12px;margin:0"));
+    foot.appendChild(btn("Zamknij", "#555", close));
+    document.body.appendChild(root);
+    return;
   }
   renderTable();
   if (newProds.length) {
@@ -376,63 +503,105 @@
   const status = el("span", "", "margin-right:auto;color:#444");
   foot.appendChild(status);
   const cancel = btn("Anuluj", "#555", close);
-  const go = btn("TAK, zapisz (" + toWrite.length + " zmian" + (newProds.length ? ", " + newProds.length + " nowych" : "") + ")", "#0a7a2f", async () => {
+  const goLabel = () => "TAK, zapisz (" + writable().length + " zmian" + (newProds.length ? ", " + newProds.length + " nowych" : "") + ")";
+  const go = btn(goLabel(), "#0a7a2f", async () => {
     go.disabled = true;
     cancel.disabled = true;
+    if (overrideBtn) overrideBtn.disabled = true;
     go.style.opacity = cancel.style.opacity = ".5";
+    const toWrite = writable();
     const failed = [];
     const finalExpected = new Map();
     let done = 0;
+    let newPhaseError = "";
+    let controlError = "";
+    const created = [];
+    let bad = [];
     try {
-      // Odczyt tuż przed zapisem: obiekt do wysyłki ma być NAJŚWIEŻSZY (pełny, ze wszystkimi polami).
+      // Odczyt listy przed zapisem (tryb spisu: obiekt do wysyłki ma być najświeższy i pełny).
       const fresh = indexLive(await getJson(LIST_URL));
+      // Partia „w toku” — zapamiętana ZANIM poleci pierwszy upsert: gdy cokolwiek padnie dalej,
+      // ponowne wczytanie pliku nie podwoi już zapisanych wierszy.
+      if (plan.batchId) addToList(WIP_KEY, plan.batchId, 200);
       for (const r of toWrite) {
         status.textContent = "Zapisuję " + (done + 1) + " / " + toWrite.length + "…";
         try {
-          const p = fresh.get(r.it.productId);
+          let p;
+          if (r.isDelta) {
+            // Dostawa: świeży odczyt TEGO produktu tuż przed jego zapisem (sprzedaż z kasy nie ginie).
+            p = indexLive(await getJson(VIEW_URL + encodeURIComponent(r.it.productId))).get(r.it.productId);
+          } else {
+            p = fresh.get(r.it.productId);
+          }
           const pres = p && findPres(p, r.it.presentationId);
           if (!pres) throw new Error("produkt zniknął z Glofoxa");
-          // Dostawa liczona od świeżego stanu tuż przed zapisem; spis = wartość absolutna.
-          // (Ten sam wariant dwa razy w pliku sumuje się, bo `p` to jeden obiekt z `fresh`.)
-          pres.stock = r.isDelta ? Number(pres.stock ?? 0) + r.delta : r.it.will;
-          r.expected = pres.stock;
+          const base = Number(pres.stock ?? 0);
+          const next = r.isDelta ? base + r.delta : r.it.will;
+          if (next < 0) throw new Error("stan spadłby poniżej zera (" + base + " " + sign(r.delta) + ")");
+          pres.stock = next;
+          r.expected = next;
           // Ten sam wariant bywa w pliku kilka razy: poprawny stan końcowy to OSTATNIA zapisana wartość.
-          finalExpected.set(r.it.productId + "::" + r.it.presentationId, pres.stock);
+          finalExpected.set(r.it.productId + "::" + r.it.presentationId, next);
           await postJson(UPSERT_URL, p);
+          r.written = true;
+          if (r.key) addToList(ROWS_KEY, r.key, 5000); // wiersz zapisany — retry go pominie
         } catch (e) {
           failed.push(r.it.name + ": " + (e && e.message ? e.message : e));
         }
         done += 1;
       }
+
       // Nowe produkty: duplikat? → upsert bez _id (kopia sąsiada) → assigned-taxes → kontrola price-breakdown.
-      const created = [];
+      // Własny try: błąd tej fazy NIE może zatrzeć informacji o już zapisanych deltach.
       if (newProds.length) {
-        const live2 = indexLive(await getJson(LIST_URL));
-        const taxesRes = await getJson(`https://app.glofox.com/2.2/branches/${auth.branchId}/taxes`);
-        const taxList = (taxesRes && taxesRes.taxes) || [];
-        const normN = (v) => String(v || "").toLowerCase().replace(/\s+/g, " ").trim();
-        for (const np of newProds) {
+        let live2 = null;
+        let taxList = [];
+        try {
+          live2 = indexLive(await getJson(LIST_URL));
+          const taxesRes = await getJson(`https://app.glofox.com/2.2/branches/${auth.branchId}/taxes`);
+          taxList = (taxesRes && taxesRes.taxes) || [];
+        } catch (e) {
+          newPhaseError = "Nowe produkty: nie wykonano (" + (e && e.message ? e.message : e) + ")";
+        }
+        for (const np of live2 ? newProds : []) {
           status.textContent = "Zakładam: " + np.name + "…";
           try {
+            const npEan = np.ean || extractEan(np.name);
+            const npKey = dupKey(np.name);
             const dup = [...live2.values()].find(
-              (p) => (np.ean && String(p.name || "").indexOf(np.ean) >= 0) || normN(p.name) === normN(np.name),
+              (p) => (npEan && extractEan(p.name || "") === npEan) || (npKey && dupKey(p.name) === npKey),
             );
             if (dup) throw new Error("już istnieje w Glofoxie (" + dup.name + ") — pominięto");
-            const tax = taxList.find((t) => Number(t.rate) === Number(np.vatRate));
-            if (!tax) throw new Error("brak stawki VAT " + np.vatRate + "% w Glofoxie");
-            let nb = np.neighborProductId ? live2.get(np.neighborProductId) : null;
-            if (!nb) {
-              const w0 = normN(np.name).split(" ").filter((w) => !/^\d{8,14}$/.test(w))[0];
-              nb = [...live2.values()].find((p) => normN(p.name).indexOf(w0) >= 0) || [...live2.values()][0];
+            const matches = taxList.filter((t) => Number(t.rate) === Number(np.vatRate));
+            if (!matches.length) throw new Error("brak stawki VAT " + np.vatRate + "% w Glofoxie");
+            if (matches.length > 1) {
+              throw new Error("niejednoznaczna stawka VAT " + np.vatRate + "% (" + matches.length + " pozycje w Glofoxie) — wskaż właściwą ręcznie");
             }
-            if (!nb) throw new Error("brak produktu wzorcowego");
+            const tax = matches[0];
+            // Produkt wzorcowy: wskazany jawnie, albo — tylko gdy brak — produkt z TĄ SAMĄ MARKĄ
+            // (całe pierwsze słowo, nie podciąg) i jedną wspólną kategorią. Bez zgadywania „pierwszego z listy”.
+            let nb = null;
+            if (np.neighborProductId) {
+              nb = live2.get(np.neighborProductId);
+              if (!nb) throw new Error("produkt wzorcowy " + np.neighborProductId + " nie istnieje w Glofoxie — wskaż neighborProductId");
+            } else {
+              const brand = parseName(np.name).tokens[0];
+              let cands = brand ? [...live2.values()].filter((p) => parseName(p.name).tokens[0] === brand) : [];
+              if (np.category != null) cands = cands.filter((p) => catKey(p) === String(np.category));
+              if (!cands.length) throw new Error("brak produktu wzorcowego — wskaż neighborProductId");
+              if (new Set(cands.map(catKey)).size > 1) {
+                throw new Error("niejednoznaczna kategoria produktów tej marki — wskaż neighborProductId");
+              }
+              nb = cands[0];
+            }
             const obj = JSON.parse(JSON.stringify(nb));
             for (const k of ["_id", "created", "modified", "_expanded", "_categories"]) delete obj[k];
             obj.name = np.name;
             obj.description = np.name;
-            const pr = JSON.parse(JSON.stringify(nb.presentations[0]));
-            delete pr._id;
-            pr.id = Date.now();
+            // Z prezentacji sąsiada tylko dozwolone pola — bez barcode/sku/itp. sąsiada.
+            const src0 = nb.presentations[0] || {};
+            const pr = { id: Date.now(), name: src0.name != null ? src0.name : "" };
+            if (src0.description !== undefined) pr.description = src0.description;
             pr.retail_price = np.price;
             pr.stock = np.stock;
             pr.wholesale_price = 0;
@@ -441,16 +610,26 @@
             const resp = await postJson(UPSERT_URL, obj);
             const newId = resp && resp.Product && resp.Product._id;
             if (!newId) throw new Error("Glofox nie zwrócił _id nowego produktu");
-            await postRaw(`https://app.glofox.com/2.2/branches/${auth.branchId}/taxes/products/${newId}/assigned-taxes`, {
-              tax_ids: [tax.id],
-            });
+            live2.set(newId, Object.assign({}, obj, { _id: newId })); // kolejne wiersze pliku widzą go jako istniejący
+            try {
+              await postRaw(`https://app.glofox.com/2.2/branches/${auth.branchId}/taxes/products/${newId}/assigned-taxes`, {
+                tax_ids: [tax.id],
+              });
+            } catch (e) {
+              throw new Error("założony; assigned-taxes nie przeszło — ustaw VAT ręcznie dla " + np.name + " (" + (e && e.message ? e.message : e) + ")");
+            }
             // Kontrola VAT: jedyny wiarygodny odczyt to price-breakdown (/products/view ma zawsze puste taxIds).
-            const pb = await postRaw(`https://app.glofox.com/2.2/branches/${auth.branchId}/price-breakdown`, {
-              products: [{ service_type: "products", service_id: newId, price: np.price, discount_ids: [], unit_price: np.price, quantity: 1 }],
-            });
-            const applied = pb && pb.taxes && pb.taxes.products && pb.taxes.products[0] && pb.taxes.products[0].applied_taxes;
+            let applied = null;
+            try {
+              const pb = await postRaw(`https://app.glofox.com/2.2/branches/${auth.branchId}/price-breakdown`, {
+                products: [{ service_type: "products", service_id: newId, price: np.price, discount_ids: [], unit_price: np.price, quantity: 1 }],
+              });
+              applied = pb && pb.taxes && pb.taxes.products && pb.taxes.products[0] && pb.taxes.products[0].applied_taxes;
+            } catch (e) {
+              applied = null;
+            }
             if (!applied || !applied.some((t) => Number(t.rate) === Number(np.vatRate))) {
-              throw new Error("produkt założony, ale VAT " + np.vatRate + "% NIE zapisał się — ustaw ręcznie");
+              throw new Error("założony, kontrola VAT nie potwierdziła — VAT " + np.vatRate + "% NIE zapisał się (lub nie da się go odczytać), sprawdź ręcznie dla " + np.name);
             }
             created.push(np.name);
           } catch (e) {
@@ -458,40 +637,70 @@
           }
         }
       }
-      // Kontrolny odczyt.
-      const after = indexLive(await getJson(LIST_URL));
-      const bad = [];
-      for (const r of toWrite) {
-        const p = after.get(r.it.productId);
-        const pres = p && findPres(p, r.it.presentationId);
-        const vk = r.it.productId + "::" + r.it.presentationId;
-        const want = finalExpected.has(vk) ? finalExpected.get(vk) : r.expected !== undefined ? r.expected : r.will;
-        if (!pres || Number(pres.stock) !== want) {
-          bad.push(r.it.name + " (jest " + (pres ? pres.stock : "?") + ", miało być " + want + ")");
+
+      // Kontrolny odczyt — własny try: jego błąd nie kasuje informacji o zapisanych wierszach.
+      try {
+        const after = indexLive(await getJson(LIST_URL));
+        for (const r of toWrite) {
+          if (!r.written) continue;
+          const p = after.get(r.it.productId);
+          const pres = p && findPres(p, r.it.presentationId);
+          const vk = r.it.productId + "::" + r.it.presentationId;
+          const want = finalExpected.has(vk) ? finalExpected.get(vk) : r.expected !== undefined ? r.expected : r.will;
+          if (!pres || Number(pres.stock) !== want) {
+            bad.push(r.it.name + " (jest " + (pres ? pres.stock : "?") + ", miało być " + want + ")");
+          }
         }
+      } catch (e) {
+        controlError = e && e.message ? e.message : String(e);
       }
+
       scroller.textContent = "";
-      const stockFailed = failed.filter((x) => x.indexOf("NOWY ") !== 0).length;
-      const ok = toWrite.length - stockFailed - bad.length;
-      const allOk = ok === toWrite.length && created.length === newProds.length;
+      const writtenCount = toWrite.filter((r) => r.written).length;
+      const stockFailed = toWrite.length - writtenCount;
+      const ok = writtenCount - bad.length;
+      const allOk = !controlError && !newPhaseError && stockFailed === 0 && bad.length === 0 && created.length === newProds.length;
       scroller.appendChild(el("p",
-        "Zapisano i sprawdzono: " + ok + " z " + toWrite.length + " produktów" +
+        (controlError ? "Zapisano (bez kontroli): " + writtenCount : "Zapisano i sprawdzono: " + ok) +
+          " z " + toWrite.length + " produktów" +
           (newProds.length ? "; nowych założonych z VAT: " + created.length + " z " + newProds.length : "") + ".",
         "padding:12px 12px 0;margin:0;font-weight:700;color:" + (allOk ? "#0a7a2f" : "#b00020")));
+      const skippedSaved = alreadySaved().length;
+      if (skippedSaved) {
+        scroller.appendChild(el("p", "Pominięto (już zapisane wcześniej): " + skippedSaved, "padding:2px 12px;margin:0;color:#0a5aa6"));
+      }
+      if (controlError) {
+        scroller.appendChild(el("p", "✗ Kontrolny odczyt nie powiódł się: " + controlError + ". Sprawdź stany w Glofoxie ręcznie — zapisy wyżej poszły.", "padding:2px 12px;margin:0;color:#b00020"));
+      }
+      if (newPhaseError) {
+        scroller.appendChild(el("p", "✗ " + newPhaseError, "padding:2px 12px;margin:0;color:#b00020"));
+      }
       for (const line of failed.concat(bad)) {
         scroller.appendChild(el("p", "✗ " + line, "padding:2px 12px;margin:0;color:#b00020"));
       }
       status.textContent = "";
-      if (plan.batchId && (ok > 0 || created.length > 0)) rememberBatch(plan.batchId);
+      // Partia zakończona dopiero po PEŁNYM sukcesie; inaczej zostaje „w toku” (retry dopisze tylko brakujące).
+      if (plan.batchId && allOk) {
+        addToList(BATCH_KEY, plan.batchId, 200);
+        removeFromList(WIP_KEY, plan.batchId);
+      }
     } catch (e) {
       scroller.textContent = "";
+      const wrote = toWrite.filter((r) => r.written);
       scroller.appendChild(el("p", "Błąd: " + (e && e.message ? e.message : e) +
+        (wrote.length ? ". Zapisano już " + wrote.length + " z " + toWrite.length + " produktów (" + wrote.map((r) => r.it.name).join(", ") + ")" : "") +
         ". Część produktów mogła zostać zapisana — odśwież listę w Glofoxie.", "padding:12px;margin:0;color:#b00020"));
     }
     foot.textContent = "";
     foot.appendChild(btn("Zamknij", "#555", close));
   });
+  function refreshGo() {
+    go.textContent = goLabel();
+    go.disabled = !writable().length && !newProds.length;
+  }
+  refreshGo();
   foot.appendChild(cancel);
+  if (overrideBtn) foot.appendChild(overrideBtn);
   foot.appendChild(go);
   document.body.appendChild(root);
 })();
