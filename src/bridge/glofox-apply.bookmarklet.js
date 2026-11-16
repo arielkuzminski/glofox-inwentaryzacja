@@ -39,11 +39,45 @@
   if (
     !plan ||
     plan.kind !== "glofox-stock-update" ||
-    plan.schemaVersion !== 1 ||
+    (plan.schemaVersion !== 1 && plan.schemaVersion !== 2) ||
     !Array.isArray(plan.items)
   ) {
     alert("glofox-apply: to nie jest plik aktualizacji stanów z panelu (glofox-aktualizacja-stanow-*.json).");
     return;
+  }
+
+  // --- Ochrona przed podwójnym zapisem (dostawy, schemaVersion 2) --------
+  // Dostawa to PRZYROST — wczytanie tego samego pliku drugi raz podwoiłoby stany.
+  // Zapisane partie pamiętamy w localStorage app.glofox.com (per przeglądarka).
+  const BATCH_KEY = "glofox-apply-batches";
+  function batchSeen(id) {
+    try {
+      return !!id && (JSON.parse(localStorage.getItem(BATCH_KEY) || "[]") || []).indexOf(id) >= 0;
+    } catch (e) {
+      return false;
+    }
+  }
+  function rememberBatch(id) {
+    try {
+      if (!id) return;
+      const a = JSON.parse(localStorage.getItem(BATCH_KEY) || "[]") || [];
+      a.push(id);
+      localStorage.setItem(BATCH_KEY, JSON.stringify(a.slice(-200)));
+    } catch (e) {
+      /* brak localStorage — trudno, zostaje ostrzeżenie w oknie */
+    }
+  }
+  if (plan.batchId && batchSeen(plan.batchId)) {
+    // OK = przerwij (bezpieczniej), Anuluj = zapisz mimo to.
+    if (
+      confirm(
+        "glofox-apply: ta partia (" + plan.batchId + ") była już zapisana w tej przeglądarce.\n" +
+          "Zapis drugi raz DOŁOŻY dostawę jeszcze raz (stany urosną dwukrotnie).\n\n" +
+          "OK = przerwij (zalecane), Anuluj = zapisz mimo to.",
+      )
+    ) {
+      return;
+    }
   }
 
   // --- Auth: token z ŻYWEGO ruchu Glofox -------------------------------
@@ -251,7 +285,12 @@
       continue;
     }
     const now = Number(pres.stock ?? 0);
-    rows.push({ it, now, delta: it.will - now, drift: now !== it.was });
+    if (typeof it.delta === "number") {
+      // Dostawa: przyrost do stanu NA ŻYWO (bez dryfu — nie zależy od snapshotu).
+      rows.push({ it, now, delta: it.delta, will: now + it.delta, drift: false, isDelta: true });
+    } else {
+      rows.push({ it, now, delta: it.will - now, will: it.will, drift: now !== it.was, isDelta: false });
+    }
   }
   const toWrite = rows.filter((r) => r.delta !== 0);
   const same = rows.length - toWrite.length;
@@ -305,7 +344,7 @@
       const td = (v, s) => tr.appendChild(el("td", v, "padding:5px 8px;border-top:1px solid #eee;" + (s || "")));
       td(r.it.name);
       td(String(r.now));
-      td(String(r.it.will), "font-weight:600");
+      td(String(r.will), "font-weight:600");
       td(sign(r.delta), "font-weight:700;color:" + (r.delta > 0 ? "#0a7a2f" : "#b00020"));
       td(r.drift ? "⚠ stan zmienił się od snapshotu (było " + r.it.was + ")" : "", "color:#a65d00;font-size:12px");
       t.appendChild(tr);
@@ -328,7 +367,7 @@
   }
   if (missing.length) {
     box.insertBefore(
-      el("div", "Pominięte (brak w Glofoxie): " + missing.map((m) => m.name + " → " + m.will).join("; "),
+      el("div", "Pominięte (brak w Glofoxie): " + missing.map((m) => m.name + " → " + (typeof m.delta === "number" ? "+" + m.delta : m.will)).join("; "),
         "font-size:12px;color:#a65d00"),
       scroller,
     );
@@ -353,7 +392,10 @@
           const p = fresh.get(r.it.productId);
           const pres = p && findPres(p, r.it.presentationId);
           if (!pres) throw new Error("produkt zniknął z Glofoxa");
-          pres.stock = r.it.will;
+          // Dostawa liczona od świeżego stanu tuż przed zapisem; spis = wartość absolutna.
+          // (Ten sam wariant dwa razy w pliku sumuje się, bo `p` to jeden obiekt z `fresh`.)
+          pres.stock = r.isDelta ? Number(pres.stock ?? 0) + r.delta : r.it.will;
+          r.expected = pres.stock;
           await postJson(UPSERT_URL, p);
         } catch (e) {
           failed.push(r.it.name + ": " + (e && e.message ? e.message : e));
@@ -366,8 +408,9 @@
       for (const r of toWrite) {
         const p = after.get(r.it.productId);
         const pres = p && findPres(p, r.it.presentationId);
-        if (!pres || Number(pres.stock) !== r.it.will) {
-          bad.push(r.it.name + " (jest " + (pres ? pres.stock : "?") + ", miało być " + r.it.will + ")");
+        const want = r.expected !== undefined ? r.expected : r.will;
+        if (!pres || Number(pres.stock) !== want) {
+          bad.push(r.it.name + " (jest " + (pres ? pres.stock : "?") + ", miało być " + want + ")");
         }
       }
       scroller.textContent = "";
@@ -379,6 +422,7 @@
         scroller.appendChild(el("p", "✗ " + line, "padding:2px 12px;margin:0;color:#b00020"));
       }
       status.textContent = "";
+      if (plan.batchId && ok > 0) rememberBatch(plan.batchId);
     } catch (e) {
       scroller.textContent = "";
       scroller.appendChild(el("p", "Błąd: " + (e && e.message ? e.message : e) +

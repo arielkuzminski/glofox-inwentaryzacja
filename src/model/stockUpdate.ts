@@ -1,7 +1,7 @@
 // Plik aktualizacji stanów Glofox: wynik spisu → lista „było / będzie" dla bookmarkletu
 // zapisującego (src/bridge/glofox-apply.bookmarklet.js). Panel sam nie pisze do Glofoxa
 // (brak tokenu, CORS) — przygotowuje plik, a zapis robi bookmarklet na app.glofox.com.
-import type { Audit } from "./types";
+import type { Audit, Product } from "./types";
 
 export const STOCK_UPDATE_KIND = "glofox-stock-update";
 
@@ -11,13 +11,22 @@ export interface StockUpdateItem {
   name: string;
   /** Stan Glofox w chwili snapshotu — bookmarklet porówna go ze stanem NA ŻYWO. */
   was: number;
-  /** Spis z natury = docelowy stan. */
+  /** Spis z natury = docelowy stan (przy `delta` — tylko podgląd: było + delta). */
   will: number;
+  /**
+   * Tryb dostawy: PRZYROST do dodania do stanu NA ŻYWO. Bookmarklet liczy wtedy
+   * będzie = stan_teraz + delta (odporne na sprzedaż między snapshotem a zapisem)
+   * i ignoruje `will`.
+   */
+  delta?: number;
 }
 
 export interface StockUpdateFile {
   kind: typeof STOCK_UPDATE_KIND;
-  schemaVersion: 1;
+  /** 1 = wynik spisu (będzie absolutne); 2 = dodaje `delta` i `batchId` (dostawy). */
+  schemaVersion: 1 | 2;
+  /** Identyfikator partii zapisu — bookmarklet nie zapisze drugi raz tego samego (delta by się podwoiła). */
+  batchId?: string;
   createdAt: string;
   branchId?: string;
   snapshotSource: string;
@@ -76,6 +85,69 @@ export function buildStockUpdate(
     },
     changed: items.filter((i) => i.was !== i.will),
     unchanged: items.filter((i) => i.was === i.will).length,
+    skipped,
+  };
+}
+
+export interface DeliveryInput {
+  productId: string;
+  presentationId: string;
+  qty: number;
+}
+
+/**
+ * Dostawa → plik aktualizacji z PRZYROSTEM. Wiele wpisów tego samego wariantu
+ * (np. dwa wiersze faktury z tym samym EAN) sumuje się w jedną pozycję.
+ * `was` to stan ze snapshotu (tylko do podglądu); zapis liczy się od stanu na żywo.
+ */
+export function buildDeliveryUpdate(
+  deliveries: DeliveryInput[],
+  catalog: Product[],
+  opts: { branchId?: string; now?: string; batchId?: string; snapshotSource?: string } = {},
+): StockUpdatePlan {
+  const now = opts.now ?? new Date().toISOString();
+  const skipped: StockUpdateSkipped[] = [];
+  const sums = new Map<string, { d: DeliveryInput; qty: number }>();
+  for (const d of deliveries) {
+    // Każdy wpis oceniamy osobno: ujemna + dodatnia nie mogą się „wyzerować" do poprawnej sumy.
+    if (!Number.isInteger(d.qty) || d.qty <= 0) {
+      const name = catalog.find((x) => x.productId === d.productId)?.name ?? d.productId;
+      skipped.push({ name, count: d.qty, reason: "dostawa musi być liczbą całkowitą > 0" });
+      continue;
+    }
+    const key = `${d.productId}::${d.presentationId}`;
+    const cur = sums.get(key);
+    sums.set(key, { d, qty: (cur ? cur.qty : 0) + d.qty });
+  }
+  const items: StockUpdateItem[] = [];
+  for (const { d, qty } of sums.values()) {
+    const p = catalog.find((x) => x.productId === d.productId);
+    const pres = p?.presentations.find((x) => x.presentationId === d.presentationId);
+    if (!p || !pres) {
+      skipped.push({ name: d.productId, count: qty, reason: "produktu nie ma w katalogu (snapshot)" });
+      continue;
+    }
+    items.push({
+      productId: p.productId,
+      presentationId: pres.presentationId,
+      name: p.name,
+      was: pres.stock,
+      will: pres.stock + qty,
+      delta: qty,
+    });
+  }
+  return {
+    file: {
+      kind: STOCK_UPDATE_KIND,
+      schemaVersion: 2,
+      batchId: opts.batchId ?? `dostawa-${now}`,
+      createdAt: now,
+      branchId: opts.branchId,
+      snapshotSource: opts.snapshotSource ?? "",
+      items,
+    },
+    changed: items,
+    unchanged: 0,
     skipped,
   };
 }
