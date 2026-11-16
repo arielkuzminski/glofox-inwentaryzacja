@@ -13,6 +13,7 @@ export function DeliveryUpdatePanel({
   catalog,
   branchId,
   label,
+  batchId,
   newProducts = [],
 }: {
   deliveries: DeliveryInput[];
@@ -20,6 +21,8 @@ export function DeliveryUpdatePanel({
   branchId?: string;
   /** np. numer faktury — trafia do batchId i nazwy pliku. */
   label?: string;
+  /** Deterministyczny id partii (invoiceBatchId); bez niego — z czasem (zapis ręczny). */
+  batchId?: string;
   /** Nowe produkty do założenia w Glofoxie — jeden plik i batchId razem z dostawami. */
   newProducts?: NewProductItem[];
 }) {
@@ -28,12 +31,12 @@ export function DeliveryUpdatePanel({
     const base = buildDeliveryUpdate(deliveries, catalog, {
       branchId,
       now,
-      batchId: `dostawa-${label ? label.replace(/\s+/g, "_") + "-" : ""}${now}`,
+      batchId: batchId ?? `dostawa-${label ? label.replace(/\s+/g, "_") + "-" : ""}${now}`,
     });
     if (newProducts.length === 0) return { ...base, rejected: [] as { product: NewProductItem; errors: string[] }[] };
     const { file, rejected } = withNewProducts(base.file, newProducts);
     return { ...base, file, rejected };
-  }, [deliveries, catalog, branchId, label, now, newProducts]);
+  }, [deliveries, catalog, branchId, label, batchId, now, newProducts]);
   const { changed, skipped } = plan;
   const created = plan.file.newProducts ?? [];
   const fileCount = changed.length + created.length;

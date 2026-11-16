@@ -4,6 +4,9 @@ import { recordDelivery, recordAdjustment } from "../model/ledger";
 import { matchesQuery, variantRows, VariantRow } from "../state/store";
 import { useSort } from "./useSort";
 import { InvoiceImport } from "./InvoiceImport";
+import { deliveriesForInvoice, invoiceBatchId } from "../model/invoiceImport";
+import { buildDeliveryUpdate } from "../model/stockUpdate";
+import { downloadBlob } from "../storage/file";
 
 export function DeliveriesView({
   report,
@@ -31,6 +34,29 @@ export function DeliveriesView({
   const adjustments = report.ledger
     .filter((e) => e.type === "ADJUSTMENT")
     .sort((a, b) => b.at.localeCompare(a.at));
+
+  // Faktury już wpisane do ledgera — plik aktualizacji Glofoxa da się odtworzyć w każdej chwili.
+  const invoices = useMemo(() => {
+    const seen = new Map<string, { invoiceNo: string; supplier: string }>();
+    for (const e of report.ledger) {
+      if (e.type !== "DELIVERY" || !e.invoiceNo) continue;
+      const k = `${e.invoiceNo}|${e.supplier ?? ""}`;
+      if (!seen.has(k)) seen.set(k, { invoiceNo: e.invoiceNo, supplier: e.supplier ?? "" });
+    }
+    return [...seen.values()];
+  }, [report.ledger]);
+
+  function downloadInvoiceFile(inv: { invoiceNo: string; supplier: string }) {
+    const items = deliveriesForInvoice(report.ledger, inv.invoiceNo, inv.supplier);
+    const plan = buildDeliveryUpdate(items, report.catalog, {
+      branchId: report.branchId,
+      batchId: invoiceBatchId(inv.supplier, inv.invoiceNo, items),
+    });
+    downloadBlob(
+      `glofox-aktualizacja-dostawa-${inv.invoiceNo.replace(/[^\w-]+/g, "_")}.json`,
+      new Blob([JSON.stringify(plan.file, null, 2)], { type: "application/json" }),
+    );
+  }
 
   function voidDelivery(d: (typeof deliveries)[number]) {
     if (
@@ -172,6 +198,24 @@ export function DeliveriesView({
 
       <div className="panel">
         <h2>Historia dostaw ({deliveries.length})</h2>
+        {invoices.length > 0 && (
+          <div style={{ marginBottom: 10 }}>
+            {invoices.map((inv) => (
+              <button
+                key={inv.invoiceNo + inv.supplier}
+                className="ghost"
+                style={{ marginRight: 8 }}
+                onClick={() => downloadInvoiceFile(inv)}
+              >
+                Pobierz plik aktualizacji dla faktury {inv.invoiceNo}
+              </button>
+            ))}
+            <div className="muted" style={{ fontSize: 13 }}>
+              Plik odtworzony z ledgera (bez uwzględnienia cofnięć i bez nowych produktów). Ma to samo batchId co
+              oryginał, więc bookmarklet nie zapisze go drugi raz bez potwierdzenia.
+            </div>
+          </div>
+        )}
         {deliveries.length === 0 ? (
           <p className="empty">Brak dostaw.</p>
         ) : (

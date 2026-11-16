@@ -83,8 +83,12 @@ describe("opakowania zbiorcze", () => {
       catalog,
     );
     expect(r0.needsMultiplier).toBe(true);
-    const r = setMultiplier(r0, 12);
-    expect(r.qtyInUnits).toBe(24);
+    const m = setMultiplier(r0, 12);
+    expect(m.qtyInUnits).toBe(24);
+    // mnożnik i dopasowanie to DWA osobne warunki gotowości
+    expect(m.status).toBe("ask");
+    expect(rowReady(m)).toBe(false);
+    const r = chooseVariant(m, m.chosen!);
     expect(r.status).toBe("matched");
     expect(rowReady(r)).toBe(true);
     expect(groupByVariant([r])[0].qty).toBe(24);
@@ -248,7 +252,9 @@ describe("partie z datą ważności", () => {
   it("opakowanie zbiorcze: ilości partii × mnożnik", () => {
     const [r] = buildImportRows([{ ...line, unit: "Karton" }], catalog);
     expect(expiryBatchesFor(r)).toEqual([]); // jeszcze niegotowy
-    expect(expiryBatchesFor(setMultiplier(r, 12))[0].qty).toBe(24);
+    const m = setMultiplier(r, 12);
+    expect(expiryBatchesFor(m)).toEqual([]); // mnożnik nie potwierdza dopasowania
+    expect(expiryBatchesFor(chooseVariant(m, m.chosen!))[0].qty).toBe(24);
   });
 });
 
@@ -266,5 +272,124 @@ describe("adapter ParsedInvoice → ImportLine (FS 363)", () => {
       catalog,
     );
     expect(rows[0].needsMultiplier).toBe(true);
+  });
+});
+
+
+import {
+  dateBeforeSnapshotWarning,
+  findInvoiceDuplicates,
+  invoiceBatchId,
+  parseDeliveryDate,
+  deliveriesForInvoice,
+} from "../invoiceImport";
+import { emptyReport } from "../types";
+import { ingestSnapshot, recordDelivery } from "../ledger";
+
+describe("#11 równe score kilku wariantów → ask", () => {
+  it("produkt z dwoma wariantami o tej samej nazwie nie jest 'matched'", () => {
+    const two: Product = {
+      productId: "two",
+      name: "PRODUKT DWUWARIANTOWY 5901111111111",
+      presentations: [
+        { presentationId: "a", name: "S", stock: 1, price: 1 },
+        { presentationId: "b", name: "M", stock: 1, price: 1 },
+      ],
+    };
+    const [r] = buildImportRows([{ name: "PRODUKT DWUWARIANTOWY", qty: 1 }], [two]);
+    expect(r.status).toBe("ask");
+    expect(r.ambiguous).toBe(true);
+    expect(rowReady(r)).toBe(false);
+    const [e] = buildImportRows([{ name: "x", ean: "5901111111111", qty: 1 }], [two]);
+    expect(e.status).toBe("ask");
+  });
+});
+
+describe("#12 data przyjęcia", () => {
+  it("poprawna data → ISO, pusta/zła → null (bez RangeError)", () => {
+    expect(parseDeliveryDate("2026-11-13")).toBe(new Date("2026-11-13T12:00:00").toISOString());
+    expect(parseDeliveryDate("")).toBeNull();
+    expect(parseDeliveryDate("2026-13-45")).toBeNull();
+    expect(parseDeliveryDate("wczoraj")).toBeNull();
+  });
+});
+
+describe("#13 ostrzeżenie o dacie sprzed ostatniego snapshotu", () => {
+  const rep = ingestSnapshot(emptyReport(), {
+    schemaVersion: 1,
+    capturedAt: "2026-06-01T20:00:00.000Z",
+    products: [{ productId: "a", name: "A", presentations: [{ presentationId: "v", name: "", stock: 1, price: 1 }] }],
+    sales: [],
+  });
+  it("data przed capturedAt → ostrzeżenie, po → brak, brak snapshotu → brak", () => {
+    expect(dateBeforeSnapshotWarning("2026-05-30", rep)).toMatch(/snapshot/i);
+    expect(dateBeforeSnapshotWarning("2026-06-05", rep)).toBeNull();
+    expect(dateBeforeSnapshotWarning("2026-05-30", emptyReport())).toBeNull();
+    expect(dateBeforeSnapshotWarning("", rep)).toBeNull();
+  });
+});
+
+describe("#9 batchId, duplikat faktury, odtworzenie z ledgera", () => {
+  const items = [
+    { productId: "a", presentationId: "v", qty: 3 },
+    { productId: "b", presentationId: "w", qty: 2 },
+  ];
+  it("batchId deterministyczny: ta sama faktura i pozycje → ten sam id, niezależnie od kolejności", () => {
+    const id1 = invoiceBatchId("Trec", "FS 363", items);
+    expect(invoiceBatchId("Trec", "FS 363", [...items].reverse())).toBe(id1);
+    expect(id1).toMatch(/^dostawa-/);
+    expect(id1).toContain("FS_363");
+  });
+  it("inna ilość lub inna faktura → inny id", () => {
+    const id1 = invoiceBatchId("Trec", "FS 363", items);
+    expect(invoiceBatchId("Trec", "FS 363", [{ ...items[0], qty: 4 }, items[1]])).not.toBe(id1);
+    expect(invoiceBatchId("Trec", "FS 364", items)).not.toBe(id1);
+  });
+  const withInvoice = recordDelivery(emptyReport(), {
+    productId: "a", presentationId: "v", qty: 3, at: "2026-11-13T12:00:00.000Z",
+    source: "invoice", invoiceNo: "FS 363", supplier: "Trec",
+  });
+  it("findInvoiceDuplicates znajduje wcześniejszy wpis tej samej faktury (ten sam dostawca lub brak dostawcy)", () => {
+    expect(findInvoiceDuplicates(withInvoice.ledger, "FS 363", "Trec")).toHaveLength(1);
+    expect(findInvoiceDuplicates(withInvoice.ledger, " fs 363 ", "trec")).toHaveLength(1);
+    expect(findInvoiceDuplicates(withInvoice.ledger, "FS 363", "")).toHaveLength(1);
+    expect(findInvoiceDuplicates(withInvoice.ledger, "FS 363", "Inny")).toHaveLength(0);
+    expect(findInvoiceDuplicates(withInvoice.ledger, "FS 999", "Trec")).toHaveLength(0);
+    expect(findInvoiceDuplicates(withInvoice.ledger, "", "Trec")).toHaveLength(0);
+  });
+  it("deliveriesForInvoice odtwarza pozycje (sumy per wariant) z ledgera", () => {
+    let rep = withInvoice;
+    rep = recordDelivery(rep, { productId: "a", presentationId: "v", qty: 2, at: "2026-11-13T12:00:00.000Z", source: "invoice", invoiceNo: "FS 363", supplier: "Trec" });
+    rep = recordDelivery(rep, { productId: "z", presentationId: "z", qty: 9, at: "2026-11-13T12:00:00.000Z", source: "invoice", invoiceNo: "FS 1", supplier: "Trec" });
+    expect(deliveriesForInvoice(rep.ledger, "FS 363", "Trec")).toEqual([
+      { productId: "a", presentationId: "v", qty: 5 },
+    ]);
+  });
+});
+
+describe("#16 ostrzeżenia parsera i #20 niejednoznaczne liczby", () => {
+  it("adapter oddziela ostrzeżenia parsera od błędów", () => {
+    const inv = parseInvoiceText(
+      "Sprzedawca: Nabywca:\nTrec Nutrition Sp. z o.o.\nNIP: 9581602454\n" +
+        readFileSync(join(dirname(fileURLToPath(import.meta.url)), "fixtures", "fs363.txt"), "utf8"),
+    );
+    const parsed = parsedInvoiceToImport({ ...inv, warnings: ["suma netto się nie zgadza"] });
+    expect(parsed.warnings).toEqual(["suma netto się nie zgadza"]);
+    expect(parsed.errors).toEqual([]);
+  });
+  it("'1.000' (kropka + dokładnie 3 cyfry) jest odrzucane z komunikatem, nie zgadywane", () => {
+    const r = parseImportText("5901234567890;Woda;1.000\n5901234567891;Cola;2");
+    expect(r.lines).toHaveLength(1);
+    expect(r.errors[0]).toContain('niejednoznaczna liczba "1.000"');
+    expect(r.errors[0]).toContain("użyj 1000 lub 1,000");
+  });
+  it("1,000 = 1, 1.5 przechodzi (i dostaje ostrzeżenie o niecałkowitej ilości)", () => {
+    const r = parseImportText("5901234567890;Woda;1,000\n5901234567891;Cola;1.5");
+    expect(r.lines.map((l) => l.qty)).toEqual([1, 1.5]);
+  });
+  it("JSON z ilością-tekstem '1.000' też jest odrzucany", () => {
+    const r = parseImportText('[{"name":"A","qty":"1.000"}]');
+    expect(r.lines).toHaveLength(0);
+    expect(r.errors[0]).toContain("niejednoznaczna");
   });
 });
