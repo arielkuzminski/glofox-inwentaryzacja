@@ -22,11 +22,26 @@ export function genId(prefix = "ev"): string {
   return `${prefix}_${Date.now().toString(36)}_${idCounter.toString(36)}_${rand}`;
 }
 
-/** Scala katalog: nowy snapshot nadpisuje/ dodaje produkty, znikłe zostają (po _id). */
+/** Stawka VAT jest „znana”, gdy pole istnieje (null = Glofox mówi: bez VAT) i zapytanie nie padło. */
+const vatKnown = (p: Product): boolean => p.vatRate !== undefined && !p.vatError;
+
+/**
+ * Scala katalog: nowy snapshot nadpisuje/dodaje produkty, znikłe zostają (po _id).
+ * WYJĄTEK — VAT: świeży produkt BEZ pól VAT (snapshot bez price-breakdown) albo z `vatError`
+ * nie kasuje poznanej wcześniej stawki; zostaje stara, z flagą `vatStale: true`.
+ */
 export function mergeCatalog(existing: Product[], incoming: Product[]): Product[] {
   const byId = new Map<string, Product>();
   for (const p of existing) byId.set(p.productId, p);
-  for (const p of incoming) byId.set(p.productId, p); // świeży payload wygrywa
+  for (const p of incoming) {
+    const old = byId.get(p.productId);
+    if (old && !vatKnown(p) && vatKnown(old)) {
+      const { vatError: _vatError, ...rest } = p;
+      byId.set(p.productId, { ...rest, vatRate: old.vatRate, vatName: old.vatName, vatStale: true });
+    } else {
+      byId.set(p.productId, p); // świeży payload wygrywa
+    }
+  }
   return [...byId.values()];
 }
 

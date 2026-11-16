@@ -6,6 +6,7 @@ import {
   snapshotStockMap,
   sumDeltasInWindow,
   recordDelivery,
+  mergeCatalog,
   recordPhysicalCount,
   physicalCountMap,
   recordCountNote,
@@ -198,5 +199,58 @@ describe("pola VAT produktu", () => {
     const r = ingestSnapshot(ingestSnapshot(emptyReport(), a), b);
     expect(r.catalog[0].vatRate).toBe(23);
     expect(r.catalog[0].vatError).toBeUndefined();
+  });
+});
+
+describe("mergeCatalog — dane o VAT nie giną przy świeżym snapshocie bez nich", () => {
+  const prod = (extra: object = {}) => ({ productId: "P1", name: "Cola", presentations: [], ...extra });
+
+  it("świeży produkt bez pól VAT zachowuje stare vatRate/vatName i oznacza je jako nieaktualne", () => {
+    const r = mergeCatalog([prod({ vatRate: 23, vatName: "VAT 23%" })], [prod()]);
+    expect(r[0]).toMatchObject({ vatRate: 23, vatName: "VAT 23%", vatStale: true });
+  });
+
+  it("świeży produkt z vatError zachowuje stare vatRate (bez vatError), z flagą vatStale", () => {
+    const r = mergeCatalog(
+      [prod({ vatRate: 8, vatName: "VAT 8%" })],
+      [prod({ vatRate: null, vatName: null, vatError: true })],
+    );
+    expect(r[0].vatRate).toBe(8);
+    expect(r[0].vatName).toBe("VAT 8%");
+    expect(r[0].vatStale).toBe(true);
+    expect(r[0].vatError).toBeUndefined();
+  });
+
+  it("znane „bez VAT” (null) też jest zachowane", () => {
+    const r = mergeCatalog([prod({ vatRate: null, vatName: null })], [prod()]);
+    expect(r[0].vatRate).toBeNull();
+    expect(r[0].vatStale).toBe(true);
+  });
+
+  it("świeży produkt z poprawnym VAT wygrywa i nie ma vatStale", () => {
+    const r = mergeCatalog([prod({ vatRate: 23, vatStale: true })], [prod({ vatRate: 5, vatName: "VAT 5%" })]);
+    expect(r[0].vatRate).toBe(5);
+    expect(r[0].vatStale).toBeUndefined();
+  });
+
+  it("gdy stary też nie zna VAT, świeży vatError zostaje jak jest", () => {
+    const r = mergeCatalog([prod()], [prod({ vatRate: null, vatName: null, vatError: true })]);
+    expect(r[0].vatError).toBe(true);
+    expect(r[0].vatStale).toBeUndefined();
+  });
+
+  it("inne pola produktu pochodzą ze świeżego snapshotu (nazwa, prezentacje)", () => {
+    const r = mergeCatalog([prod({ vatRate: 23 })], [prod({ name: "Cola Zero" })]);
+    expect(r[0].name).toBe("Cola Zero");
+    expect(r[0].vatRate).toBe(23);
+  });
+
+  it("ingestSnapshot bez pól VAT nie kasuje wcześniejszych stawek", () => {
+    const a = snap("2026-06-01T10:00:00.000Z");
+    a.products[0].vatRate = 23;
+    a.products[0].vatName = "VAT 23%";
+    const b = snap("2026-06-08T10:00:00.000Z"); // jak z bookmarkletu, gdy price-breakdown padł
+    const r = ingestSnapshot(ingestSnapshot(emptyReport(), a), b);
+    expect(r.catalog[0]).toMatchObject({ vatRate: 23, vatName: "VAT 23%", vatStale: true });
   });
 });
