@@ -1,7 +1,9 @@
 // Import faktury dostawy: pozycje faktury → wiersze tabeli z dopasowaniem do katalogu.
 // Czyste funkcje (stan → nowy stan). Własny minimalny typ wejścia — adapter z parsera PDF
 // (src/model/invoice.ts) dopinany osobno.
-import { rankMatches, type Match } from "./match";
+import { extractEan, rankMatches, type Match } from "./match";
+import type { NewProductItem, VatRate } from "./stockUpdate";
+import type { ParsedInvoice } from "./invoice";
 import type { Product } from "./types";
 
 export interface ImportBatch {
@@ -28,6 +30,18 @@ export interface VariantRef {
   presentationId: string;
 }
 
+/** Formularz nowego produktu dla wiersza „nowy produkt". */
+export interface NewProductDraft {
+  /** Pełna nazwa w konwencji Glofoxa: `EAN NAZWA` (EAN tylko gdy faktura go ma). */
+  name: string;
+  /** Cena sprzedaży brutto — WYMAGANA (puste = wiersz niegotowy). */
+  price?: number;
+  /** 5/8/23 — domyślnie z faktury, o ile mieści się w tym zbiorze. */
+  vatRate?: VatRate;
+  /** Człowiek potwierdził, że to nie duplikat istniejącego produktu. */
+  dupConfirmed: boolean;
+}
+
 export interface ImportRow {
   /** Kolejny numer wiersza (stabilny klucz w tabeli). */
   id: number;
@@ -43,6 +57,8 @@ export interface ImportRow {
   /** Ilość w sztukach do zapisu; 0 do czasu podania mnożnika. */
   qtyInUnits: number;
   warnings: string[];
+  /** Obecne, gdy status = "new". */
+  draft?: NewProductDraft;
 }
 
 const BULK_UNIT = /^(karton|zgrzewka)$/i;
@@ -71,6 +87,16 @@ function computeWarnings(row: Pick<ImportRow, "line" | "needsMultiplier" | "mult
   return w;
 }
 
+const VAT_RATES: VatRate[] = [5, 8, 23];
+
+export function defaultDraft(line: ImportLine): NewProductDraft {
+  const ean = line.ean?.trim();
+  const name = line.name.trim();
+  const full = ean && !name.includes(ean) ? `${ean} ${name}` : name;
+  const vat = VAT_RATES.find((v) => v === line.vatRate);
+  return { name: full, vatRate: vat, dupConfirmed: false };
+}
+
 export function buildImportRows(lines: ImportLine[], catalog: Product[]): ImportRow[] {
   return lines.map((line, id) => {
     const candidates = rankMatches({ name: line.name, ean: line.ean }, catalog, 5);
@@ -85,6 +111,7 @@ export function buildImportRows(lines: ImportLine[], catalog: Product[]): Import
     if (needsMultiplier && status === "matched") status = "ask";
     const base = { line, needsMultiplier, multiplier: undefined };
     return {
+      draft: status === "new" ? defaultDraft(line) : undefined,
       id,
       line,
       status,
@@ -124,7 +151,97 @@ export function markSkip(row: ImportRow): ImportRow {
 
 /** Produkt nowy (nie ma go w katalogu) — zapis dostawy go nie obejmuje, trafi do Etapu 5. */
 export function markNew(row: ImportRow): ImportRow {
-  return { ...row, status: "new", chosen: undefined };
+  return { ...row, status: "new", chosen: undefined, draft: row.draft ?? defaultDraft(row.line) };
+}
+
+export function setDraft(row: ImportRow, patch: Partial<NewProductDraft>): ImportRow {
+  const draft = { ...(row.draft ?? defaultDraft(row.line)), ...patch };
+  // zmiana nazwy unieważnia wcześniejsze potwierdzenie „to nie duplikat"
+  if (patch.name !== undefined && patch.dupConfirmed === undefined) draft.dupConfirmed = false;
+  return { ...row, draft };
+}
+
+/**
+ * Ostrzeżenie, gdy nazwa/EAN nowego produktu wygląda na już istniejący w katalogu
+ * (ten sam EAN albo dopasowanie high/ask po nazwie). null = nic podejrzanego.
+ */
+export function duplicateWarning(row: ImportRow, catalog: Product[]): string | null {
+  if (row.status !== "new" || !row.draft) return null;
+  const ean = row.line.ean?.trim() || extractEan(row.draft.name);
+  const byEan = ean ? catalog.find((p) => extractEan(p.name) === ean) : undefined;
+  if (byEan) return `EAN ${ean} jest już w katalogu: ${byEan.name}`;
+  const top = rankMatches({ name: row.draft.name }, catalog, 1)[0];
+  if (top && top.confidence !== "none") {
+    const p = catalog.find((c) => c.productId === top.productId);
+    return `Podobny produkt już jest w katalogu: ${p?.name ?? top.productId}`;
+  }
+  return null;
+}
+
+/** Nowy produkt gotowy do pliku aktualizacji: komplet danych, cena > 0, VAT, stan z faktury, duplikat potwierdzony. */
+export function newProductReady(row: ImportRow, catalog: Product[]): boolean {
+  const d = row.draft;
+  if (row.status !== "new" || !d) return false;
+  if (!d.name.trim() || !(typeof d.price === "number" && d.price > 0) || !d.vatRate) return false;
+  if (!isPositiveInt(row.qtyInUnits) || row.warnings.length > 0) return false;
+  return duplicateWarning(row, catalog) === null || d.dupConfirmed;
+}
+
+/** Gotowe nowe produkty → NewProductItem (stan = ilość z faktury); ta sama nazwa sumuje stan. */
+export function toNewProducts(rows: ImportRow[], catalog: Product[]): NewProductItem[] {
+  const map = new Map<string, NewProductItem>();
+  for (const r of rows) {
+    if (!newProductReady(r, catalog) || !r.draft) continue;
+    const name = r.draft.name.trim();
+    const cur = map.get(name);
+    if (cur) cur.stock += r.qtyInUnits;
+    else {
+      const ean = r.line.ean?.trim() || extractEan(name) || undefined;
+      map.set(name, {
+        name,
+        ...(ean ? { ean } : {}),
+        price: r.draft.price!,
+        stock: r.qtyInUnits,
+        vatRate: r.draft.vatRate!,
+      });
+    }
+  }
+  return [...map.values()];
+}
+
+export interface ImportExpiryBatch {
+  expiryDate: string;
+  qty: number;
+  note: string;
+}
+
+/** Partie z datą ważności dla wiersza gotowego (pewne dopasowanie); inaczej pusta lista. */
+export function expiryBatchesFor(row: ImportRow): ImportExpiryBatch[] {
+  if (!rowReady(row)) return [];
+  const mult = row.needsMultiplier ? (row.multiplier ?? 1) : 1;
+  return (row.line.batches ?? [])
+    .filter((b) => /^\d{4}-\d{2}-\d{2}$/.test(b.expiry) && Number.isFinite(b.qty) && b.qty > 0)
+    .map((b) => ({ expiryDate: b.expiry, qty: b.qty * mult, note: `partia ${b.batch}` }));
+}
+
+/** Adapter parsera PDF (src/model/invoice.ts) → wejście importu. */
+export function parsedInvoiceToImport(inv: ParsedInvoice): ParsedImport {
+  return {
+    invoiceNo: inv.invoiceNo,
+    supplier: inv.supplier,
+    issueDate: inv.issueDate,
+    errors: inv.warnings,
+    lines: inv.lines.map((l) => ({
+      name: l.name,
+      ...(l.ean ? { ean: l.ean } : {}),
+      qty: l.qty,
+      unit: l.unit,
+      netUnit: l.netUnit,
+      vatRate: l.vatRate,
+      needsUnitConversion: l.needsUnitConversion,
+      ...(l.batches.length ? { batches: l.batches } : {}),
+    })),
+  };
 }
 
 /** Wiersz można zapisać do ledgera: potwierdzony wariant, poprawna ilość, bez ostrzeżeń. */

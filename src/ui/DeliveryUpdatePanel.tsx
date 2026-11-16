@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import type { Product } from "../model/types";
-import { buildDeliveryUpdate, type DeliveryInput } from "../model/stockUpdate";
+import { buildDeliveryUpdate, withNewProducts, type DeliveryInput, type NewProductItem } from "../model/stockUpdate";
 import { downloadBlob } from "../storage/file";
 
 /**
@@ -13,24 +13,30 @@ export function DeliveryUpdatePanel({
   catalog,
   branchId,
   label,
+  newProducts = [],
 }: {
   deliveries: DeliveryInput[];
   catalog: Product[];
   branchId?: string;
   /** np. numer faktury — trafia do batchId i nazwy pliku. */
   label?: string;
+  /** Nowe produkty do założenia w Glofoxie — jeden plik i batchId razem z dostawami. */
+  newProducts?: NewProductItem[];
 }) {
   const [now] = useState(() => new Date().toISOString());
-  const plan = useMemo(
-    () =>
-      buildDeliveryUpdate(deliveries, catalog, {
-        branchId,
-        now,
-        batchId: `dostawa-${label ? label.replace(/\s+/g, "_") + "-" : ""}${now}`,
-      }),
-    [deliveries, catalog, branchId, label, now],
-  );
+  const plan = useMemo(() => {
+    const base = buildDeliveryUpdate(deliveries, catalog, {
+      branchId,
+      now,
+      batchId: `dostawa-${label ? label.replace(/\s+/g, "_") + "-" : ""}${now}`,
+    });
+    if (newProducts.length === 0) return { ...base, rejected: [] as { product: NewProductItem; errors: string[] }[] };
+    const { file, rejected } = withNewProducts(base.file, newProducts);
+    return { ...base, file, rejected };
+  }, [deliveries, catalog, branchId, label, now, newProducts]);
   const { changed, skipped } = plan;
+  const created = plan.file.newProducts ?? [];
+  const fileCount = changed.length + created.length;
 
   function download() {
     downloadBlob(
@@ -52,8 +58,13 @@ export function DeliveryUpdatePanel({
           Pominięto: {skipped.map((s) => `${s.name} (${s.count}: ${s.reason})`).join("; ")}.
         </p>
       )}
+      {plan.rejected.length > 0 && (
+        <p className="warn">
+          Nowe produkty odrzucone: {plan.rejected.map((r) => `${r.product.name} (${r.errors.join(", ")})`).join("; ")}.
+        </p>
+      )}
       {changed.length === 0 ? (
-        <p className="empty">Brak pozycji do zapisania w Glofoxie.</p>
+        <p className="empty">Brak pozycji z dostawą do zapisania w Glofoxie.</p>
       ) : (
         <div style={{ maxHeight: 360, overflow: "auto" }}>
           <table>
@@ -82,9 +93,38 @@ export function DeliveryUpdatePanel({
           </table>
         </div>
       )}
+      {created.length > 0 && (
+        <>
+          <h3 style={{ margin: "14px 0 6px" }}>Nowe produkty (zostaną założone w Glofoxie)</h3>
+          <table data-testid="new-products-table">
+            <thead>
+              <tr>
+                <th>Nazwa</th>
+                <th className="num">Cena</th>
+                <th className="num">VAT</th>
+                <th className="num">Stan początkowy</th>
+              </tr>
+            </thead>
+            <tbody>
+              {created.map((p) => (
+                <tr key={p.name}>
+                  <td>{p.name}</td>
+                  <td className="num">{p.price.toFixed(2)} zł</td>
+                  <td className="num">{p.vatRate}%</td>
+                  <td className="num">{p.stock}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="muted">
+            Nowe produkty nie trafiają do ledgera dostaw — nie ma ich jeszcze w katalogu. Po założeniu w Glofoxie
+            odśwież snapshot, a stan wejdzie do ledgera zwykłą drogą.
+          </p>
+        </>
+      )}
       <div className="row" style={{ marginTop: 10, alignItems: "center" }}>
-        <button onClick={download} disabled={changed.length === 0}>
-          Pobierz plik aktualizacji ({changed.length})
+        <button onClick={download} disabled={fileCount === 0}>
+          Pobierz plik aktualizacji ({fileCount})
         </button>
         <span className="muted" style={{ fontSize: 13 }}>
           Dalej: na karcie <code>app.glofox.com</code> kliknij zakładkę <strong>„Glofox ← stany”</strong>{" "}
