@@ -34,10 +34,10 @@ Cały proces to **jedna pętla tygodniowa** plus drobna robota w tygodniu.
 
 ### W ciągu tygodnia
 
-Przyszła dostawa → wpisujesz ją w **dwóch miejscach**:
-- **do Glofoxa** (to jest księga główna klubu) — **w dniu przyjęcia**, nie w niedzielę,
-- **do panelu**, zakładka *Dostawy*: nazwa/EAN, ilość, **data z faktury**, w notatce
-  numer faktury.
+Przyszła dostawa → **w dniu przyjęcia** wczytujesz fakturę w zakładce *Dostawy*
+(część D). Jednym przejściem zapisujesz ją **w panelu** i **w Glofoxie** — panel
+przygotowuje plik, a bookmarklet „Glofox ← stany” wpisuje stany po twoim **TAK**.
+Nie wbijasz niczego ręcznie dwa razy.
 
 Nic więcej w tygodniu nie musisz robić.
 
@@ -68,8 +68,9 @@ snapshot, spis — jedno po drugim, bez przerw.**
    snapshotem a policzeniem półki wygląda jak manko.
 2. **Dostawa wpisana do Glofoxa w niedzielę, a towar leży na półce od czwartku.**
    Snapshot jej nie widzi, półka widzi → wyjdzie fałszywa **nadwyżka**.
-3. **Dostawa wpisana tylko w jedno miejsce.** Tylko w Glofoxie albo tylko u nas →
-   rozbieżność księgowa skacze bez powodu. Zawsze oba.
+3. **Dostawa zapisana tylko w jednym miejscu.** Tylko w panelu (bez bookmarkletu
+   „Glofox ← stany”) albo tylko ręcznie w Glofoxie → rozbieżność księgowa skacze bez
+   powodu. Po imporcie faktury zawsze dociągnij stany do Glofoxa (część D, krok 8).
 4. **Wpisywanie zer w niepoliczone pozycje.** Niepoliczona pozycja ma manko „—", i tak
    ma zostać. Zero znaczy „policzyłem i nie ma ani jednej sztuki”.
 5. **Ręczne poprawianie znaku w pliku dla sieci.** U nas manko **dodatnie** = brakuje;
@@ -126,7 +127,16 @@ Potem za każdym razem:
    policzy się na za krótkim oknie.
 4. **Jeśli wyskoczy prośba o token** — kliknij dowolną pozycję w menu Glofox (np.
    **Members**). Skrypt złapie świeży token z ruchu i ruszy dalej (do 25 s).
-5. Pobierze się **`glofox-snapshot-RRRR-MM-DD.json`**. Gotowe.
+5. Skrypt pobiera produkty, sprzedaż, a od niedawna także **stawkę VAT każdego produktu**
+   (osobne zapytanie na produkt). **To trwa dłużej niż dawniej — około minuty przy
+   ~250 produktach.** W rogu strony widać licznik „VAT: 120/254”; poczekaj do końca,
+   nie odświeżaj karty.
+6. Pobierze się **`glofox-snapshot-RRRR-MM-DD.json`**. Gotowe.
+
+> **Snapshot musi być świeży.** Dostawy i raporty „Katalog — kontrola” oraz „Audyt VAT”
+> liczą się ze **stanu ze snapshotu**. Przed importem faktury i przed spisem pobierz nowy
+> snapshot — inaczej „Było” w panelu aktualizacji będzie nieaktualne, a w raporcie VAT
+> zobaczysz „brak danych o VAT” przy produktach dodanych po poprzednim pobraniu.
 
 > Wariant awaryjny (bez paska zakładek): na karcie Glofox **F12 → Console**, wklej całą
 > zawartość `src/bridge/glofox-grab.bookmarklet.js`, Enter. Patrz zakładka „Pobierz dane".
@@ -148,22 +158,114 @@ Potem za każdym razem:
 ## CZĘŚĆ D. Bieżąca praca między spisami
 
 ### Gdy przyjdzie dostawa
-1. Zakładka **Dostawy**.
-2. W polu wyszukiwania wpisz nazwę lub **EAN** z faktury → **Wybierz** produkt.
-3. Wpisz **ilość**, **datę dostawy** i w notatce **numer faktury** → **Dodaj dostawę**.
-4. Powtórz dla kolejnych pozycji z faktury. Wszystko zapisuje się samo.
 
-> **Pomyłka?** W historii dostaw kliknij **„cofnij"** — dopisze korektę (−ilość) i poprawi
-> rozbieżność księgową. Nic nie znika z ewidencji (ślad audytu zostaje); korekty widać
-> w sekcji **„Korekty"** pod historią.
+Robisz to **w dniu przyjęcia towaru**, na świeżym snapshocie (część B). Całość to jedno
+przejście: faktura → tabela dopasowań → zapis w panelu → zapis w Glofoxie.
 
-> Dostawy wpisuj też normalnie do Glofox (Glofox = księga główna). Nasz moduł jest
-> niezależną kontrolą — jeśli liczby się rozjadą, wyłapie to „rozbieżność księgowa".
+1. **Pobierz świeży snapshot** i zaimportuj go (części B i C). Bez katalogu panel nie ma
+   do czego dopasować pozycji z faktury.
+2. Zakładka **Dostawy** → sekcja **„Import faktury dostawy”**.
+3. **Wczytaj fakturę.** Wskaż plik **PDF** od dostawcy. Panel czyta go u ciebie w
+   przeglądarce (nic nie wysyła) i rozpoznaje dostawcę po sprzedawcy z faktury.
+   Obsługiwane układy: **Trec / Bodypak**, **WK DZIK**, **SFD (Allnutrition)**.
+   Numer faktury, dostawca i data wypełnią się same — możesz je poprawić.
+   > **Nieznany układ faktury?** Panel napisze to wprost i niczego nie zgaduje. Wklej
+   > wtedy pozycje jako tekst `EAN;nazwa;ilość` (EAN może być pusty), jedna pozycja
+   > w linii — albo wskaż plik `.csv`/`.txt` z takimi liniami.
+4. **Przejrzyj ostrzeżenia parsera.** Jeśli suma pozycji nie zgadza się z sumą na
+   fakturze albo jakiegoś wiersza nie dało się odczytać („nierozpoznany wiersz”),
+   panel pokaże to nad tabelą. Wtedy sprawdź fakturę — mógł zginąć towar.
+5. **Tabela dopasowań.** Każda pozycja z faktury dostaje status:
+
+   | Status | Co znaczy | Co robisz |
+   |--------|-----------|-----------|
+   | **dopasowano** | EAN albo nazwa pasują do jednego produktu z pewnością | nic — wchodzi do dostawy |
+   | **do potwierdzenia** | panel podpowiada produkt, ale nie jest pewny | sprawdź i kliknij **potwierdź** albo wybierz inny z listy (**szukaj w katalogu**) |
+   | **nowy produkt** | nie ma go w katalogu | **nie wchodzi** do dostawy — patrz „Nowe produkty” niżej |
+   | **pominięty** | sam wyłączyłeś pozycję | **przywróć**, jeśli to pomyłka |
+
+   Przyciski przy wierszu: **potwierdź**, **pomiń**, **przywróć**, **nowy**. Dopasowanie
+   zmieniasz listą rozwijaną w wierszu.
+6. **Opakowania zbiorcze (karton, zgrzewka).** Gdy faktura liczy w kartonach albo
+   zgrzewkach, wiersz ma pole **„szt/opak.”**. Wpisz, ile sztuk jest w jednym
+   opakowaniu (np. karton shotów = 20, zgrzewka wody 0,85 l = 6) — panel pokaże
+   `1 × 20 = 20`. **Panel sam nigdy nie zgaduje przelicznika**, a dopóki go nie podasz,
+   wiersz nie wejdzie do dostawy. Podpowiedź: ile sztuk w opakowaniu, widać zwykle w
+   wykazie kaucji na dole faktury.
+7. **„Zapisz dostawę (N poz., M szt)”.** Zapisują się tylko wiersze **dopasowano**.
+   Dostawy lądują w ewidencji panelu z datą, numerem faktury i dostawcą.
+8. **Panel „Aktualizacja stanu w Glofox po dostawie”** pojawia się pod tabelą:
+   **Było** (ze snapshotu) → **Dostawa** → **Będzie**. Kliknij
+   **„Pobierz plik aktualizacji”**.
+9. **Wpisz stany do Glofoxa bookmarkletem „Glofox ← stany”.** (Przeciągasz go raz na
+   pasek zakładek — przycisk jest w zakładce **Pobierz dane**, panel „Zapis stanów do
+   Glofox”.) Potem:
+   1. Zaloguj się na **app.glofox.com** jako ADMIN, wejdź w **Store**.
+   2. Kliknij zakładkę **„Glofox ← stany”** i wskaż pobrany plik.
+   3. Okno pokaże **„Było (Glofox teraz)”**, **„Będzie”** i **różnicę** dla każdego
+      produktu. **„Było” to stan na żywo z Glofoxa**, a nie ze snapshotu — dostawa jest
+      dodawana do tego, co jest w systemie w tej chwili, więc sprzedaż, która
+      zdarzyła się po snapshocie, niczego nie psuje.
+   4. Sprawdź i kliknij **TAK, zapisz**. Po zapisie bookmarklet czyta stany jeszcze raz
+      i pisze „Zapisano i sprawdzono: N z N”. Czerwone ✗ znaczy, że coś się nie zapisało
+      — odśwież listę w Glofoxie i sprawdź ten produkt.
+   5. **Ochrona przed podwójnym zapisem.** Ten sam plik zapisany drugi raz w tej samej
+      przeglądarce wywoła ostrzeżenie („ta partia była już zapisana”) — stany urosłyby
+      dwukrotnie. **OK = przerwij** (zalecane). Anuluj zapisuje mimo to; rób tak tylko
+      wtedy, gdy pierwszy zapis naprawdę się nie udał.
+
+> **Pomyłka w panelu?** W historii dostaw kliknij **„cofnij”** — dopisze korektę (−ilość)
+> i poprawi rozbieżność księgową. Nic nie znika z ewidencji (ślad audytu zostaje); korekty
+> widać w sekcji **„Korekty”** pod historią. **Cofnięcie nie zmienia Glofoxa** — jeśli
+> stany już tam wpisałeś, popraw je w Glofoxie ręcznie.
+
+> **Pojedyncza pozycja bez faktury** (np. dowóz od znajomego): w tej samej zakładce
+> **Dostawy** wyszukaj produkt, wpisz ilość, datę i notatkę → **Dodaj dostawę**. Taką
+> dostawę wpisz do Glofoxa ręcznie.
+
+#### Nowe produkty (pozycje „nowy produkt”)
+
+Pozycja, której nie ma w katalogu, **nie wchodzi** do dostawy ani do pliku aktualizacji.
+Załóż ją w Glofoxie **z poprawną stawką VAT** (5 / 8 / 23 % wg faktury), a potem pobierz
+**nowy snapshot** i zaimportuj fakturę jeszcze raz — tym razem produkt będzie się
+dopasowywał. Pamiętaj: **VAT nie zapisuje się razem z produktem** (zwykły zapis
+produktu ignoruje podatek) — w Glofoxie trzeba go ustawić osobno, a kontrolę robi
+raport „Audyt VAT” (niżej).
+
+> Bookmarklet „Glofox ← stany” potrafi sam założyć nowy produkt z VAT (kopiuje
+> sąsiada z kategorii, ustawia stawkę osobnym zapytaniem i **sprawdza** ją po zapisie),
+> jeśli plik aktualizacji zawiera sekcję nowych produktów. Panel na razie takiego
+> pliku sam nie przygotowuje.
 
 ### Podgląd sprzedaży (opcjonalnie)
 - Zakładka **Sprzedaż**: ile sztuk i za ile zeszło per produkt oraz **per sprzedawca**
   (`sold_by`). Pamiętaj: to kontekst (rotacja, kto stał na kasie), **nie dowód manka** —
   darmowe rozdawanie nie tworzy linii sprzedaży.
+
+### Raporty kontrolne (zakładka Raport)
+
+Dwa raporty **tylko do odczytu** — niczego nie zmieniają w Glofoxie, wskazują, co warto
+przejrzeć ręcznie. Liczą się ze **snapshotu**, więc przed ich użyciem pobierz świeży
+(część B — pamiętaj, że teraz trwa dłużej, bo zbiera też VAT).
+
+**Katalog — kontrola** (zakładka **Raport**, sekcja pod podsumowaniem):
+- **Duplikaty** — ten sam EAN albo ta sama nazwa w dwóch produktach (np. „Craze Shot
+  Lemon-Grape” raz z `[k]`, raz bez). Znaczek *błąd* = prawie na pewno pomyłka,
+  *informacja* = do obejrzenia.
+- **Konwencje nazw** — produkty nazwane inaczej niż reszta (np. EAN na początku zamiast
+  na końcu).
+- **Podejrzane** — nazwy wyglądające na literówkę albo pozostałość.
+- Pusty raport = „Brak uwag — katalog wygląda spójnie.”
+
+**Audyt VAT** (dalej w zakładce **Raport**):
+- **Rozkład stawek** — ile produktów ma VAT 5 / 8 / 23 %.
+- **Produkty bez VAT** — każdy taki produkt to błąd (zwykle świeżo założony i bez
+  ustawionej stawki). **Kaucje** nie mają VAT celowo i są pomijane (pod listą widać
+  „Wyjątki bez VAT (kaucje)”).
+- **„brak danych o VAT: N”** — snapshot jest za stary albo zapytanie o VAT dla tych
+  produktów się nie udało. Pobierz świeży snapshot.
+
+---
 
 ---
 
@@ -306,3 +408,25 @@ z `backups/` — panel **scali** go z bieżącym stanem (nic nie przepadnie).
   panel scala pracę z obu komputerów (część E5).
 - **Nie widzę przycisku „Wybierz folder danych"** → jesteś w Firefoksie/Safari. Wejdź
   w Chrome lub Edge, albo pracuj na eksporcie/imporcie JSON.
+- **„Nieznany układ faktury”** → panel nie rozpoznał dostawcy (obsługuje Trec/Bodypak,
+  WK DZIK, SFD). Nie próbuje zgadywać. Wklej pozycje jako `EAN;nazwa;ilość` (jedna w linii,
+  EAN może być pusty) i zaimportuj jak zwykłą fakturę. Nowy układ można dodać — wyślij
+  fakturę razem z oczekiwanymi sumami.
+- **„Nierozpoznany wiersz” / suma pozycji ≠ suma faktury** → parser nie odczytał części
+  pozycji. Nie zapisuj dostawy na ślepo: porównaj tabelę z fakturą, brakującą pozycję
+  dopisz przez CSV albo dostawą ręczną.
+- **Pozycja „do potwierdzenia” zamiast „dopasowano”** → nazwa na fakturze różni się od
+  nazwy w Glofoxie. Sprawdź podpowiedź i kliknij **potwierdź** albo wybierz właściwy
+  produkt z listy.
+- **W panelu aktualizacji „Pominięto: … (produktu nie ma w katalogu (snapshot))”** →
+  snapshot jest starszy niż produkt. Pobierz świeży snapshot, zaimportuj go i dopiero wtedy
+  zapisuj stany. Dostawa dla pominiętej pozycji nie pójdzie do Glofoxa.
+- **Bookmarklet „Glofox ← stany” ostrzega „ta partia była już zapisana”** → ten plik
+  już wpisałeś. Przerwij (OK), chyba że pierwszy zapis nie przeszedł.
+- **Bookmarklet pisze „stan zmienił się od snapshotu”** (⚠ przy pozycji) → ktoś sprzedał
+  towar po pobraniu snapshotu. Dla dostaw to nic złego — dostawa dodaje się do stanu na
+  żywo. Dla zapisu ze spisu sprawdź kolumnę „Było”.
+- **Snapshot trwa i trwa** → zbiera teraz VAT każdego produktu (około minuty). Poczekaj na
+  licznik „VAT: N/M”, nie odświeżaj karty.
+- **W raporcie „Audyt VAT” dużo „brak danych o VAT”** → snapshot jest sprzed zmiany albo
+  stary. Pobierz nowy.
