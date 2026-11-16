@@ -3,6 +3,7 @@ import { ReportState } from "../model/types";
 import { recordDelivery, recordAdjustment } from "../model/ledger";
 import { matchesQuery, variantRows, VariantRow } from "../state/store";
 import { useSort } from "./useSort";
+import { InvoiceImport } from "./InvoiceImport";
 
 export function DeliveriesView({
   report,
@@ -87,6 +88,7 @@ export function DeliveriesView({
 
   return (
     <>
+      <InvoiceImport report={report} update={update} />
       <div className="panel">
         <h2>Wprowadź dostawę (ręcznie z faktury)</h2>
         {rows.length === 0 ? (
