@@ -1,12 +1,37 @@
 // @vitest-environment jsdom
 import { useState } from "react";
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import { render, fireEvent, cleanup, within } from "@testing-library/react";
 import { emptyReport, GlofoxSnapshot, ReportState } from "../../model/types";
 import { ingestSnapshot } from "../../model/ledger";
 import { DeliveriesView } from "../DeliveriesView";
 
-afterEach(() => cleanup());
+vi.mock("../../storage/file", async (orig) => ({
+  ...(await orig<typeof import("../../storage/file")>()),
+  downloadBlob: vi.fn(),
+}));
+vi.mock("../../storage/pdfText", async () => {
+  const { readFileSync } = await import("node:fs");
+  const fx = `${process.cwd()}/src/model/__tests__/fixtures/fs363.txt`;
+  return {
+    extractPdfText: vi.fn(
+      async () => "Sprzedawca: Nabywca:\nTrec Nutrition Sp. z o.o.\nNIP: 9581602454\n" + readFileSync(fx, "utf8"),
+    ),
+  };
+});
+import { downloadBlob } from "../../storage/file";
+
+afterEach(() => {
+  cleanup();
+  vi.mocked(downloadBlob).mockClear();
+});
+
+const blobText = (b: Blob) =>
+  new Promise<string>((res) => {
+    const r = new FileReader();
+    r.onload = () => res(String(r.result));
+    r.readAsText(b);
+  });
 
 const snap: GlofoxSnapshot = {
   schemaVersion: 1,
@@ -105,5 +130,88 @@ describe("InvoiceImport w zakładce Dostawy", () => {
     expect((c.getByText(/Zapisz dostawę/) as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(c.getByText(/Zapisz dostawę/));
     expect(latest.ledger.find((e) => e.type === "DELIVERY")?.qty).toBe(24);
+  });
+});
+
+describe("nowe produkty, pobieranie pliku, partie, PDF", () => {
+  const NEW_CSV = "5902811800123;NOWY SHAKER 6PAK;4";
+
+  function loadNew(c: ReturnType<typeof render>, csv = NEW_CSV) {
+    fireEvent.change(c.getByLabelText("Pozycje faktury"), { target: { value: csv } });
+    fireEvent.click(c.getByText("Wczytaj pozycje"));
+  }
+
+  it("wiersz 'nowy produkt' ma formularz: nazwa z EAN, cena wymagana, VAT; bez ceny zapis zablokowany", () => {
+    const c = render(<Harness />);
+    loadNew(c);
+    expect((c.getByLabelText("Nazwa nowego produktu 1") as HTMLInputElement).value).toBe(
+      "5902811800123 NOWY SHAKER 6PAK",
+    );
+    expect((c.getByText(/Zapisz dostawę/) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(c.getByLabelText("Cena sprzedaży 1"), { target: { value: "39.99" } });
+    expect((c.getByText(/Zapisz dostawę/) as HTMLButtonElement).disabled).toBe(true); // brak VAT
+    fireEvent.change(c.getByLabelText("Stawka VAT 1"), { target: { value: "23" } });
+    expect((c.getByText(/Zapisz dostawę/) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("nowy produkt nie tworzy DELIVERY, trafia do tabeli nowych produktów i pliku (jeden batchId)", async () => {
+    const c = render(<Harness />);
+    fireEvent.change(c.getByLabelText("Pozycje faktury"), {
+      target: { value: ";6PAK 80 WHEY PROTEIN 908g BANANA;3\n" + NEW_CSV },
+    });
+    fireEvent.click(c.getByText("Wczytaj pozycje"));
+    fireEvent.change(c.getByLabelText("Cena sprzedaży 2"), { target: { value: "39.99" } });
+    fireEvent.change(c.getByLabelText("Stawka VAT 2"), { target: { value: "23" } });
+    fireEvent.click(c.getByText(/Zapisz dostawę/));
+    expect(latest.ledger.filter((e) => e.type === "DELIVERY")).toHaveLength(1);
+    const tbl = c.getByTestId("new-products-table");
+    expect(within(tbl).getByText("5902811800123 NOWY SHAKER 6PAK")).toBeTruthy();
+    expect(c.getByText("Nowe produkty (zostaną założone w Glofoxie)")).toBeTruthy();
+
+    fireEvent.click(c.getByText("Pobierz plik aktualizacji (2)"));
+    const calls = vi.mocked(downloadBlob).mock.calls;
+    expect(calls).toHaveLength(1);
+    const file = JSON.parse(await blobText(calls[0][1]));
+    expect(file.kind).toBe("glofox-stock-update");
+    expect(file.schemaVersion).toBe(2);
+    expect(file.batchId).toMatch(/^dostawa-/);
+    expect(file.items).toEqual([expect.objectContaining({ productId: "whey", delta: 3, was: 5, will: 8 })]);
+    expect(file.newProducts).toEqual([
+      { name: "5902811800123 NOWY SHAKER 6PAK", ean: "5902811800123", price: 39.99, stock: 4, vatRate: 23 },
+    ]);
+  });
+
+  it("ostrzega o duplikacie i wymaga potwierdzenia", () => {
+    const c = render(<Harness />);
+    loadNew(c, "5902811811392;INNA NAZWA;2"); // EAN whey już w katalogu → wiersz dopasowany; wymuszamy 'nowy'
+    fireEvent.click(within(c.getAllByTestId("import-row")[0]).getByText("nowy"));
+    fireEvent.change(c.getByLabelText("Cena sprzedaży 1"), { target: { value: "10" } });
+    fireEvent.change(c.getByLabelText("Stawka VAT 1"), { target: { value: "8" } });
+    expect(c.getByText(/jest już w katalogu/)).toBeTruthy();
+    expect((c.getByText(/Zapisz dostawę/) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(c.getByLabelText("Potwierdzam brak duplikatu 1"));
+    expect((c.getByText(/Zapisz dostawę/) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("partie z datą ważności: liczba przy wierszu, zapis tworzy ExpiryBatch tylko dla pewnego dopasowania", () => {
+    const c = render(<Harness />);
+    const json = JSON.stringify([
+      { name: "6PAK 80 WHEY PROTEIN 908g BANANA", qty: 3, batches: [{ batch: "L1", expiry: "2027-05-01", qty: 3 }] },
+      { name: "6PAK D3 2000 IU 90cap", qty: 2, batches: [{ batch: "L2", expiry: "2027-06-01", qty: 2 }] },
+    ]);
+    fireEvent.change(c.getByLabelText("Pozycje faktury"), { target: { value: json } });
+    fireEvent.click(c.getByText("Wczytaj pozycje"));
+    expect(c.getAllByText("partie z datą ważności: 1")).toHaveLength(2);
+    fireEvent.click(c.getByText(/Zapisz dostawę/)); // D3 (ask) niepotwierdzony → bez partii
+    expect(latest.expiryBatches).toHaveLength(1);
+    expect(latest.expiryBatches[0]).toMatchObject({ productId: "whey", expiryDate: "2027-05-01", qty: 3 });
+  });
+
+  it("plik PDF: tekst → parser → adapter → tabela z nagłówkiem faktury", async () => {
+    const c = render(<Harness />);
+    const file = new File([new Uint8Array([1, 2, 3])], "fs363.pdf", { type: "application/pdf" });
+    fireEvent.change(c.getByLabelText("Plik z pozycjami"), { target: { files: [file] } });
+    await vi.waitFor(() => expect(c.getAllByTestId("import-row")).toHaveLength(25));
+    expect((c.getByLabelText("Numer faktury") as HTMLInputElement).value).toContain("363");
   });
 });

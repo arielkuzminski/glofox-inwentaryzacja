@@ -156,3 +156,115 @@ describe("parseImportText", () => {
     expect(parseImportText("[nie json").errors.length).toBeGreaterThan(0);
   });
 });
+
+import {
+  defaultDraft,
+  duplicateWarning,
+  expiryBatchesFor,
+  newProductReady,
+  parsedInvoiceToImport,
+  setDraft,
+  toNewProducts,
+} from "../invoiceImport";
+import { parseInvoiceText } from "../invoice";
+import { readFileSync } from "node:fs";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+
+describe("nowy produkt (draft)", () => {
+  it("domyślna nazwa: bez EAN sama nazwa, z EAN 'EAN NAZWA'; VAT z faktury tylko z {5,8,23}", () => {
+    expect(defaultDraft({ name: "SHAKER 6PAK", qty: 1 }).name).toBe("SHAKER 6PAK");
+    expect(defaultDraft({ name: "SHAKER 6PAK", ean: "5902811800123", qty: 1 }).name).toBe("5902811800123 SHAKER 6PAK");
+    expect(defaultDraft({ name: "A", qty: 1, vatRate: 8 }).vatRate).toBe(8);
+    expect(defaultDraft({ name: "A", qty: 1, vatRate: 7 }).vatRate).toBeUndefined();
+  });
+  it("buildImportRows zakłada draft dla 'new'; gotowość wymaga ceny > 0 i VAT", () => {
+    const [r] = buildImportRows([{ name: "SHAKER 6PAK", qty: 4, vatRate: 23 }], catalog);
+    expect(r.status).toBe("new");
+    expect(r.draft?.vatRate).toBe(23);
+    expect(newProductReady(r, catalog)).toBe(false); // brak ceny
+    expect(newProductReady(setDraft(r, { price: 0 }), catalog)).toBe(false);
+    const ok = setDraft(r, { price: 39.99 });
+    expect(newProductReady(ok, catalog)).toBe(true);
+    expect(newProductReady(setDraft(ok, { vatRate: undefined }), catalog)).toBe(false);
+  });
+  it("toNewProducts: stan = ilość z faktury, EAN wyciągnięty; tylko gotowe; nowy ≠ DELIVERY", () => {
+    const rows = buildImportRows(
+      [
+        { name: "SHAKER 6PAK", ean: "5902811800123", qty: 4, vatRate: 23 },
+        { name: "INNY NOWY", qty: 2, vatRate: 8 },
+      ],
+      catalog,
+    ).map((r, i) => (i === 0 ? setDraft(r, { price: 39.99 }) : r));
+    expect(toNewProducts(rows, catalog)).toEqual([
+      { name: "5902811800123 SHAKER 6PAK", ean: "5902811800123", price: 39.99, stock: 4, vatRate: 23 },
+    ]);
+    expect(groupByVariant(rows)).toEqual([]);
+  });
+  it("ostrzega o duplikacie (EAN lub podobna nazwa) i wymaga potwierdzenia", () => {
+    const [r] = buildImportRows([{ name: "ZUPEŁNIE NOWE", qty: 1, vatRate: 8 }], catalog);
+    const dup = markNew(
+      buildImportRows([{ name: "6PAK 80 WHEY PROTEIN 908g BANANA", qty: 2, vatRate: 8 }], catalog)[0],
+    );
+    const w = duplicateWarning(setDraft(dup, { price: 100 }), catalog);
+    expect(w).toContain("katalogu");
+    expect(newProductReady(setDraft(dup, { price: 100 }), catalog)).toBe(false);
+    expect(newProductReady(setDraft(dup, { price: 100, dupConfirmed: true }), catalog)).toBe(true);
+    // EAN już w katalogu
+    const byEan = setDraft(markNew(buildImportRows([{ name: "x", ean: "5901234567890", qty: 1 }], catalog)[0]), { price: 1 });
+    expect(duplicateWarning(byEan, catalog)).toContain("5901234567890");
+    expect(duplicateWarning(r, catalog)).toBeNull();
+  });
+  it("zmiana nazwy cofa potwierdzenie duplikatu", () => {
+    const dup = markNew(buildImportRows([{ name: "6PAK 80 WHEY PROTEIN 908g BANANA", qty: 2 }], catalog)[0]);
+    const c = setDraft(dup, { dupConfirmed: true });
+    expect(setDraft(c, { name: "inna" }).draft?.dupConfirmed).toBe(false);
+  });
+});
+
+describe("partie z datą ważności", () => {
+  const line = {
+    name: "6PAK 80 WHEY PROTEIN 908g BANANA",
+    qty: 3,
+    batches: [
+      { batch: "L1", expiry: "2027-05-01", qty: 2 },
+      { batch: "L2", expiry: "2027-06-01", qty: 1 },
+      { batch: "L3", expiry: "brak", qty: 1 },
+    ],
+  };
+  it("dla pewnego dopasowania tworzy partie (bez niepoprawnych dat)", () => {
+    const [r] = buildImportRows([line], catalog);
+    expect(expiryBatchesFor(r)).toEqual([
+      { expiryDate: "2027-05-01", qty: 2, note: "partia L1" },
+      { expiryDate: "2027-06-01", qty: 1, note: "partia L2" },
+    ]);
+  });
+  it("nie tworzy partii dla ask / nowego / pominiętego", () => {
+    const [ask] = buildImportRows([{ ...line, name: "6PAK D3 2000 IU 90cap" }], catalog);
+    expect(expiryBatchesFor(ask)).toEqual([]);
+    const [r] = buildImportRows([line], catalog);
+    expect(expiryBatchesFor(markSkip(r))).toEqual([]);
+  });
+  it("opakowanie zbiorcze: ilości partii × mnożnik", () => {
+    const [r] = buildImportRows([{ ...line, unit: "Karton" }], catalog);
+    expect(expiryBatchesFor(r)).toEqual([]); // jeszcze niegotowy
+    expect(expiryBatchesFor(setMultiplier(r, 12))[0].qty).toBe(24);
+  });
+});
+
+describe("adapter ParsedInvoice → ImportLine (FS 363)", () => {
+  const dir = join(dirname(fileURLToPath(import.meta.url)), "fixtures");
+  const parsed = parsedInvoiceToImport(parseInvoiceText("Sprzedawca: Nabywca:\nTrec Nutrition Sp. z o.o.\nNIP: 9581602454\n" + readFileSync(join(dir, "fs363.txt"), "utf8")));
+  it("przenosi nagłówek i 25 pozycji z jednostką, VAT i ilością", () => {
+    expect(parsed.invoiceNo).toContain("363");
+    expect(parsed.lines).toHaveLength(25);
+    expect(parsed.lines[2]).toMatchObject({ qty: 24, unit: "szt.", vatRate: 5 });
+  });
+  it("Karton/Zgrzewka → needsUnitConversion → wiersz ask z mnożnikiem", () => {
+    const rows = buildImportRows(
+      [{ name: "6PAK 80 WHEY PROTEIN 908g BANANA", qty: 1, unit: "Zgrzewka", needsUnitConversion: true }],
+      catalog,
+    );
+    expect(rows[0].needsMultiplier).toBe(true);
+  });
+});

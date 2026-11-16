@@ -1,8 +1,16 @@
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import type { ReportState } from "../model/types";
 import { recordDelivery } from "../model/ledger";
+import { addExpiryBatch } from "../model/expiry";
 import {
   buildImportRows,
+  duplicateWarning,
+  expiryBatchesFor,
+  newProductReady,
+  parsedInvoiceToImport,
+  setDraft,
+  toNewProducts,
+  type ParsedImport,
   chooseVariant,
   groupByVariant,
   markNew,
@@ -13,7 +21,7 @@ import {
   type ImportRow,
   type ImportStatus,
 } from "../model/invoiceImport";
-import type { DeliveryInput } from "../model/stockUpdate";
+import type { DeliveryInput, NewProductItem, VatRate } from "../model/stockUpdate";
 import { matchesQuery, variantRows } from "../state/store";
 import { DeliveryUpdatePanel } from "./DeliveryUpdatePanel";
 
@@ -42,12 +50,15 @@ export function InvoiceImport({
   const [supplier, setSupplier] = useState("");
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [search, setSearch] = useState<Record<number, string>>({});
-  const [saved, setSaved] = useState<{ deliveries: DeliveryInput[]; label: string } | null>(null);
+  const [saved, setSaved] = useState<{ deliveries: DeliveryInput[]; label: string; newProducts: NewProductItem[] } | null>(null);
 
   const nameOf = (k: string) => catalogRows.find((r) => keyOf(r.productId, r.presentationId) === k)?.productName ?? k;
 
   function load() {
-    const parsed = parseImportText(text);
+    applyParsed(parseImportText(text));
+  }
+
+  function applyParsed(parsed: ParsedImport) {
     setErrors(parsed.errors);
     setRows(buildImportRows(parsed.lines, report.catalog));
     setSearch({});
@@ -58,7 +69,22 @@ export function InvoiceImport({
   }
 
   async function onFile(f: File | undefined) {
-    if (f) setText(await f.text());
+    if (!f) return;
+    if (/\.pdf$/i.test(f.name) || f.type === "application/pdf") {
+      try {
+        // pdfjs ładowany leniwie — nie puchnie główny bundle
+        const [{ extractPdfText }, { parseInvoiceText }] = await Promise.all([
+          import("../storage/pdfText"),
+          import("../model/invoice"),
+        ]);
+        const buf = await (f.arrayBuffer ? f.arrayBuffer() : new Response(f).arrayBuffer());
+        applyParsed(parsedInvoiceToImport(parseInvoiceText(await extractPdfText(buf))));
+      } catch (e) {
+        setErrors([`PDF: ${(e as Error).message}`]);
+      }
+      return;
+    }
+    setText(await f.text());
   }
 
   const patch = (id: number, fn: (r: ImportRow) => ImportRow) =>
@@ -73,15 +99,28 @@ export function InvoiceImport({
   const restore = (x: ImportRow): ImportRow => ({ ...buildImportRows([x.line], report.catalog)[0], id: x.id });
 
   const ready = rows.filter(rowReady);
+  const readyNew = rows.filter((r) => newProductReady(r, report.catalog));
   const total = ready.reduce((s, r) => s + r.qtyInUnits, 0);
 
   function save() {
     const at = new Date(date + "T12:00:00").toISOString();
     const note = invoiceNo.trim() || undefined;
     update((rep) =>
-      ready.reduce(
-        (acc, r) =>
-          recordDelivery(acc, {
+      ready.reduce((acc, r) => {
+        // partie z datą ważności — tylko dla pewnie dopasowanych wierszy (expiryBatchesFor sprawdza rowReady)
+        const withBatches = expiryBatchesFor(r).reduce(
+          (a2, b) =>
+            addExpiryBatch(a2, {
+              productId: r.chosen!.productId,
+              presentationId: r.chosen!.presentationId,
+              expiryDate: b.expiryDate,
+              qty: b.qty,
+              note: [note ? `faktura ${note}` : "", b.note].filter(Boolean).join(", "),
+              at,
+            }),
+          acc,
+        );
+        return recordDelivery(withBatches, {
             productId: r.chosen!.productId,
             presentationId: r.chosen!.presentationId,
             qty: r.qtyInUnits,
@@ -90,11 +129,14 @@ export function InvoiceImport({
             source: "invoice",
             invoiceNo: note,
             supplier: supplier.trim() || undefined,
-          }),
-        rep,
-      ),
+        });
+      }, rep),
     );
-    setSaved({ deliveries: groupByVariant(ready), label: invoiceNo.trim() });
+    setSaved({
+      deliveries: groupByVariant(ready),
+      label: invoiceNo.trim(),
+      newProducts: toNewProducts(rows, report.catalog),
+    });
     setRows([]);
     setText("");
   }
@@ -108,7 +150,7 @@ export function InvoiceImport({
         ) : (
           <>
             <p className="muted" style={{ marginTop: 0 }}>
-              Wklej pozycje jako <code>EAN;nazwa;ilość</code> (EAN może być pusty) albo JSON, albo wskaż plik.
+              Wskaż PDF faktury (Trec/Bodypak, WK DZIK, SFD), wklej pozycje jako <code>EAN;nazwa;ilość</code> (EAN może być pusty) albo JSON.
             </p>
             <div className="field">
               <label htmlFor="inv-text">Pozycje faktury</label>
@@ -124,7 +166,7 @@ export function InvoiceImport({
             <div className="row" style={{ alignItems: "center", marginTop: 8 }}>
               <input
                 type="file"
-                accept=".csv,.txt,.json"
+                accept=".pdf,.csv,.txt,.json"
                 aria-label="Plik z pozycjami"
                 onChange={(e) => onFile(e.target.files?.[0])}
               />
@@ -177,12 +219,17 @@ export function InvoiceImport({
                 }
                 const chosenKey = r.chosen ? keyOf(r.chosen.productId, r.chosen.presentationId) : "";
                 const active = r.status !== "skip";
+                const dup = duplicateWarning(r, report.catalog);
                 return (
-                  <tr key={r.id} data-testid="import-row" style={active ? undefined : { opacity: 0.5 }}>
+                  <Fragment key={r.id}>
+                  <tr data-testid="import-row" style={active ? undefined : { opacity: 0.5 }}>
                     <td>
                       {r.line.name}
                       {r.line.ean && <div className="muted">{r.line.ean}</div>}
                       {r.line.unit && <div className="muted">{r.line.unit}</div>}
+                      {(r.line.batches?.length ?? 0) > 0 && (
+                        <div className="muted">partie z datą ważności: {r.line.batches!.length}</div>
+                      )}
                     </td>
                     <td>
                       {active && (
@@ -256,27 +303,99 @@ export function InvoiceImport({
                       )}
                     </td>
                   </tr>
+                  {r.status === "new" && r.draft && (
+                    <tr data-testid="new-product-form">
+                      <td colSpan={5}>
+                        <div className="row" style={{ alignItems: "flex-end" }}>
+                          <div className="field" style={{ minWidth: 280 }}>
+                            <label>Nowy produkt — nazwa</label>
+                            <input
+                              aria-label={`Nazwa nowego produktu ${n}`}
+                              value={r.draft.name}
+                              onChange={(e) => patch(r.id, (x) => setDraft(x, { name: e.target.value }))}
+                            />
+                          </div>
+                          <div className="field">
+                            <label>Cena sprzedaży (zł)</label>
+                            <input
+                              type="number"
+                              step="0.01"
+                              aria-label={`Cena sprzedaży ${n}`}
+                              value={r.draft.price ?? ""}
+                              onChange={(e) =>
+                                patch(r.id, (x) =>
+                                  setDraft(x, { price: e.target.value === "" ? undefined : Number(e.target.value) }),
+                                )
+                              }
+                              style={{ width: 90 }}
+                            />
+                          </div>
+                          <div className="field">
+                            <label>VAT</label>
+                            <select
+                              aria-label={`Stawka VAT ${n}`}
+                              value={r.draft.vatRate ?? ""}
+                              onChange={(e) =>
+                                patch(r.id, (x) =>
+                                  setDraft(x, { vatRate: e.target.value ? (Number(e.target.value) as VatRate) : undefined }),
+                                )
+                              }
+                            >
+                              <option value="">—</option>
+                              <option value="5">5%</option>
+                              <option value="8">8%</option>
+                              <option value="23">23%</option>
+                            </select>
+                          </div>
+                          <span className="muted">stan początkowy: {r.qtyInUnits || "?"}</span>
+                        </div>
+                        {dup && (
+                          <div className="warn">
+                            {dup}{" "}
+                            <label>
+                              <input
+                                type="checkbox"
+                                aria-label={`Potwierdzam brak duplikatu ${n}`}
+                                checked={r.draft.dupConfirmed}
+                                onChange={(e) => patch(r.id, (x) => setDraft(x, { dupConfirmed: e.target.checked }))}
+                              />{" "}
+                              to na pewno nowy produkt
+                            </label>
+                          </div>
+                        )}
+                        {newProductReady(r, report.catalog) ? (
+                          <span className="muted">gotowy do założenia</span>
+                        ) : (
+                          <span className="muted">uzupełnij cenę i VAT, żeby go założyć</span>
+                        )}
+                      </td>
+                    </tr>
+                  )}
+                  </Fragment>
                 );
               })}
             </tbody>
           </table>
           <div className="row" style={{ marginTop: 10, alignItems: "center" }}>
-            <button onClick={save} disabled={ready.length === 0}>
-              Zapisz dostawę ({ready.length} poz., {total} szt)
+            <button onClick={save} disabled={ready.length + readyNew.length === 0}>
+              Zapisz dostawę ({ready.length} poz., {total} szt{readyNew.length > 0 ? `, nowych: ${readyNew.length}` : ""})
             </button>
             <span className="muted">
-              Zapisane zostaną tylko wiersze „dopasowano”. Nowe produkty i pominięte nie wchodzą do dostawy.
+              Do ledgera trafią tylko wiersze „dopasowano”. Nowe produkty (z ceną i VAT) pójdą do pliku aktualizacji
+              i zostaną założone w Glofoxie — ich stan wejdzie do ledgera dopiero po odświeżeniu snapshotu.
+              Pominięte nie wchodzą nigdzie.
             </span>
           </div>
         </div>
       )}
 
-      {saved && saved.deliveries.length > 0 && (
+      {saved && (saved.deliveries.length > 0 || saved.newProducts.length > 0) && (
         <DeliveryUpdatePanel
           deliveries={saved.deliveries}
           catalog={report.catalog}
           branchId={report.branchId}
           label={saved.label}
+          newProducts={saved.newProducts}
         />
       )}
     </>
