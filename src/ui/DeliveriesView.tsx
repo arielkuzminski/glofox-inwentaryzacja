@@ -4,7 +4,7 @@ import { recordDelivery, recordAdjustment } from "../model/ledger";
 import { matchesQuery, variantRows, VariantRow } from "../state/store";
 import { useSort } from "./useSort";
 import { InvoiceImport } from "./InvoiceImport";
-import { deliveriesForInvoice, invoiceBatchId } from "../model/invoiceImport";
+import { batchesFromLedger } from "../model/invoiceImport";
 import { buildDeliveryUpdate } from "../model/stockUpdate";
 import { downloadBlob } from "../storage/file";
 
@@ -35,28 +35,30 @@ export function DeliveriesView({
     .filter((e) => e.type === "ADJUSTMENT")
     .sort((a, b) => b.at.localeCompare(a.at));
 
-  // Faktury już wpisane do ledgera — plik aktualizacji Glofoxa da się odtworzyć w każdej chwili.
-  const invoices = useMemo(() => {
-    const seen = new Map<string, { invoiceNo: string; supplier: string }>();
-    for (const e of report.ledger) {
-      if (e.type !== "DELIVERY" || !e.invoiceNo) continue;
-      const k = `${e.invoiceNo}|${e.supplier ?? ""}`;
-      if (!seen.has(k)) seen.set(k, { invoiceNo: e.invoiceNo, supplier: e.supplier ?? "" });
-    }
-    return [...seen.values()];
-  }, [report.ledger]);
+  // Zapisy dostaw (batchId) z ledgera — plik aktualizacji Glofoxa da się odtworzyć w każdej chwili.
+  // Grupowanie po batchId, nigdy po numerze faktury: id pliku jest zawsze identyczny z oryginałem.
+  const batches = useMemo(
+    () => batchesFromLedger(report.ledger).sort((x, y) => y.at.localeCompare(x.at)),
+    [report.ledger],
+  );
 
-  function downloadInvoiceFile(inv: { invoiceNo: string; supplier: string }) {
-    const items = deliveriesForInvoice(report.ledger, inv.invoiceNo, inv.supplier);
-    const plan = buildDeliveryUpdate(items, report.catalog, {
+  function downloadBatchFile(b: (typeof batches)[number]) {
+    const plan = buildDeliveryUpdate(b.items, report.catalog, {
       branchId: report.branchId,
-      batchId: invoiceBatchId(inv.supplier, inv.invoiceNo, items),
+      batchId: b.batchId,
+      invoiceNo: b.invoiceNo || undefined,
+      supplier: b.supplier || undefined,
     });
     downloadBlob(
-      `glofox-aktualizacja-dostawa-${inv.invoiceNo.replace(/[^\w-]+/g, "_")}.json`,
+      `glofox-aktualizacja-dostawa-${(b.batchId || "partia").replace(/[^\w-]+/g, "_")}.json`,
       new Blob([JSON.stringify(plan.file, null, 2)], { type: "application/json" }),
     );
   }
+
+  const voidedIds = useMemo(
+    () => new Set(report.ledger.filter((e) => e.voidsEventId).map((e) => e.voidsEventId as string)),
+    [report.ledger],
+  );
 
   function voidDelivery(d: (typeof deliveries)[number]) {
     if (
@@ -76,6 +78,11 @@ export function DeliveriesView({
         at: new Date().toISOString(),
         unitPrice: d.unitPrice,
         note: `korekta: cofnięcie dostawy${d.note ? ` (${d.note})` : ""}`,
+        // powiązanie z partią: plik odtwarzany z ledgera odejmie cofniętą ilość
+        batchId: d.batchId,
+        invoiceNo: d.invoiceNo,
+        supplier: d.supplier,
+        voidsEventId: d.id,
       }),
     );
   }
@@ -198,21 +205,26 @@ export function DeliveriesView({
 
       <div className="panel">
         <h2>Historia dostaw ({deliveries.length})</h2>
-        {invoices.length > 0 && (
+        {batches.length > 0 && (
           <div style={{ marginBottom: 10 }}>
-            {invoices.map((inv) => (
-              <button
-                key={inv.invoiceNo + inv.supplier}
-                className="ghost"
-                style={{ marginRight: 8 }}
-                onClick={() => downloadInvoiceFile(inv)}
-              >
-                Pobierz plik aktualizacji dla faktury {inv.invoiceNo}
-              </button>
-            ))}
+            {batches.map((b) => {
+              const n = /#(\d+)$/.exec(b.batchId);
+              return (
+                <button
+                  key={b.batchId}
+                  className="ghost"
+                  style={{ marginRight: 8, marginBottom: 4 }}
+                  onClick={() => downloadBatchFile(b)}
+                >
+                  Pobierz plik aktualizacji dla faktury {b.invoiceNo || "(bez numeru)"}
+                  {n ? ` (wpis #${n[1]})` : ""}, zapis z {new Date(b.at).toLocaleDateString("pl-PL")}
+                </button>
+              );
+            })}
             <div className="muted" style={{ fontSize: 13 }}>
-              Plik odtworzony z ledgera (bez uwzględnienia cofnięć i bez nowych produktów). Ma to samo batchId co
-              oryginał, więc bookmarklet nie zapisze go drugi raz bez potwierdzenia.
+              Plik odtworzony z ledgera dla jednego zapisu (batchId): ma to samo batchId co oryginał, więc bookmarklet
+              nie zapisze go drugi raz bez potwierdzenia. Uwzględnia cofnięcia dostaw (cofnięte ilości są odjęte), nie
+              zawiera nowych produktów. Dostawy zapisane przed wprowadzeniem batchId nie mają tu przycisku.
             </div>
           </div>
         )}
@@ -257,13 +269,17 @@ export function DeliveriesView({
                   <td className="num">+{d.qty}</td>
                   <td className="muted">{d.note ?? ""}</td>
                   <td className="num">
-                    <button
-                      className="ghost"
-                      style={{ padding: "2px 8px" }}
-                      onClick={() => voidDelivery(d)}
-                    >
-                      cofnij
-                    </button>
+                    {voidedIds.has(d.id) ? (
+                      <span className="muted">cofnięta</span>
+                    ) : (
+                      <button
+                        className="ghost"
+                        style={{ padding: "2px 8px" }}
+                        onClick={() => voidDelivery(d)}
+                      >
+                        cofnij
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}

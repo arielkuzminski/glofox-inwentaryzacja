@@ -165,6 +165,7 @@ export function recordDelivery(
     source?: string;
     invoiceNo?: string;
     supplier?: string;
+    batchId?: string;
   },
 ): ReportState {
   const ev: LedgerEvent = {
@@ -179,6 +180,7 @@ export function recordDelivery(
     source: input.source ?? "manual",
     ...(input.invoiceNo ? { invoiceNo: input.invoiceNo } : {}),
     ...(input.supplier ? { supplier: input.supplier } : {}),
+    ...(input.batchId ? { batchId: input.batchId } : {}),
   };
   return { ...report, ledger: [...report.ledger, ev] };
 }
@@ -274,6 +276,11 @@ export function recordAdjustment(
     at: string;
     unitPrice?: number;
     note?: string;
+    /** Cofnięcie dostawy: partia, faktura i id cofanego zdarzenia. */
+    batchId?: string;
+    invoiceNo?: string;
+    supplier?: string;
+    voidsEventId?: string;
   },
 ): ReportState {
   const ev: LedgerEvent = {
@@ -286,6 +293,10 @@ export function recordAdjustment(
     unitPrice: input.unitPrice,
     note: input.note,
     source: "manual",
+    ...(input.batchId ? { batchId: input.batchId } : {}),
+    ...(input.invoiceNo ? { invoiceNo: input.invoiceNo } : {}),
+    ...(input.supplier ? { supplier: input.supplier } : {}),
+    ...(input.voidsEventId ? { voidsEventId: input.voidsEventId } : {}),
   };
   return { ...report, ledger: [...report.ledger, ev] };
 }

@@ -81,6 +81,13 @@ export interface LedgerEvent {
   invoiceNo?: string;
   /** Dostawca z faktury; starsze pliki go nie mają. */
   supplier?: string;
+  /**
+   * Jeden „Zapisz dostawę" = jeden batchId na WSZYSTKICH zdarzeniach DELIVERY zapisu.
+   * Plik aktualizacji Glofoxa odtwarza się z ledgera per batchId (identyczny z oryginałem).
+   */
+  batchId?: string;
+  /** ADJUSTMENT cofający dostawę: id cofanego zdarzenia DELIVERY. */
+  voidsEventId?: string;
 }
 
 export interface AuditLine {

@@ -7,6 +7,8 @@ import {
   dateBeforeSnapshotWarning,
   findInvoiceDuplicates,
   invoiceBatchId,
+  nextBatchId,
+  normSupplier,
   parseDeliveryDate,
   duplicateWarning,
   expiryBatchesFor,
@@ -58,6 +60,7 @@ export function InvoiceImport({
     deliveries: DeliveryInput[];
     label: string;
     batchId: string;
+    supplier: string;
     newProducts: NewProductItem[];
   } | null>(null);
   const [parserWarnings, setParserWarnings] = useState<string[]>([]);
@@ -120,7 +123,7 @@ export function InvoiceImport({
   const at = parseDeliveryDate(date);
   const snapshotWarn = dateBeforeSnapshotWarning(date, report);
   const dups = findInvoiceDuplicates(report.ledger, invoiceNo, supplier);
-  const dupKey = `${invoiceNo.trim().toLowerCase()}|${supplier.trim().toLowerCase()}`;
+  const dupKey = `${invoiceNo.trim().toLowerCase()}|${normSupplier(supplier)}`;
   const dupConfirmed = dups.length === 0 || dupOkFor === dupKey;
   const warningsOk = parserWarnings.length === 0 || warningsAck;
   const canSave = ready.length + readyNew.length > 0 && at !== null && dupConfirmed && warningsOk;
@@ -128,6 +131,9 @@ export function InvoiceImport({
   function save() {
     if (!at || !canSave) return;
     const note = invoiceNo.trim() || undefined;
+    const grouped = groupByVariant(ready);
+    // JEDEN batchId na cały zapis; drugi zapis tej samej faktury dostaje dopisek #2
+    const batchId = nextBatchId(report.ledger, invoiceBatchId(supplier, invoiceNo, grouped));
     update((rep) =>
       ready.reduce((acc, r) => {
         // partie z datą ważności — tylko dla pewnie dopasowanych wierszy (expiryBatchesFor sprawdza rowReady)
@@ -152,14 +158,15 @@ export function InvoiceImport({
             source: "invoice",
             invoiceNo: note,
             supplier: supplier.trim() || undefined,
+            batchId,
         });
       }, rep),
     );
-    const grouped = groupByVariant(ready);
     setSaved({
       deliveries: grouped,
       label: invoiceNo.trim(),
-      batchId: invoiceBatchId(supplier, invoiceNo, grouped),
+      batchId,
+      supplier: supplier.trim(),
       newProducts: toNewProducts(rows, report.catalog),
     });
     setRows([]);
@@ -348,7 +355,7 @@ export function InvoiceImport({
                     </td>
                     <td>{STATUS_LABEL[r.status]}</td>
                     <td>
-                      {r.status === "ask" && r.chosen && (
+                      {r.status === "ask" && r.chosen && !r.ambiguous && (
                         <button className="ghost" onClick={() => patch(r.id, (x) => chooseVariant(x, x.chosen!))}>
                           potwierdź
                         </button>
@@ -463,6 +470,7 @@ export function InvoiceImport({
           branchId={report.branchId}
           label={saved.label}
           batchId={saved.batchId}
+          supplier={saved.supplier}
           newProducts={saved.newProducts}
         />
       )}

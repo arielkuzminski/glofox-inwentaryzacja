@@ -120,7 +120,10 @@ export function buildImportRows(lines: ImportLine[], catalog: Product[]): Import
       !!top &&
       top.confidence !== "none" &&
       candidates.slice(1).some((c) => c.confidence !== "none" && Math.abs(c.score - top.score) < 1e-9);
-    if (ambiguous && status === "matched") status = "ask";
+    if (ambiguous) {
+      if (status === "matched") status = "ask";
+      chosen = undefined; // remis: człowiek wybiera wariant sam, nie zatwierdzamy losowego
+    }
     if (needsMultiplier && status === "matched") status = "ask";
     const base = { line, needsMultiplier, multiplier: undefined };
     return {
@@ -146,7 +149,7 @@ function recalc(row: ImportRow): ImportRow {
 export function chooseVariant(row: ImportRow, chosen: VariantRef): ImportRow {
   const status: ImportStatus =
     row.needsMultiplier && !isPositiveInt(row.multiplier) ? "ask" : "matched";
-  return { ...row, chosen, status };
+  return { ...row, chosen, status, ambiguous: undefined };
 }
 
 /**
@@ -393,7 +396,12 @@ export function dateBeforeSnapshotWarning(day: string, report: ReportState): str
 
 const norm = (x: string | undefined) => (x ?? "").trim().toLowerCase();
 
-/** Wcześniejsze zdarzenia DELIVERY tej samej faktury (ten sam numer; dostawca równy albo niepodany po którejś stronie). */
+/** Wspólna normalizacja dostawcy: trim, małe litery, scalone spacje. */
+export function normSupplier(x: string | undefined): string {
+  return (x ?? "").trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+/** Wcześniejsze zdarzenia DELIVERY tej samej faktury: ten sam numer i ten sam (znormalizowany) dostawca. */
 export function findInvoiceDuplicates(
   ledger: LedgerEvent[],
   invoiceNo: string,
@@ -401,29 +409,58 @@ export function findInvoiceDuplicates(
 ): LedgerEvent[] {
   const no = norm(invoiceNo);
   if (!no) return [];
-  const sup = norm(supplier);
+  const sup = normSupplier(supplier);
   return ledger.filter(
-    (e) =>
-      e.type === "DELIVERY" &&
-      norm(e.invoiceNo) === no &&
-      (!sup || !norm(e.supplier) || norm(e.supplier) === sup),
+    (e) => e.type === "DELIVERY" && norm(e.invoiceNo) === no && normSupplier(e.supplier) === sup,
   );
 }
 
-/** Pozycje dostawy danej faktury odtworzone z ledgera (sumy per wariant). */
-export function deliveriesForInvoice(
-  ledger: LedgerEvent[],
-  invoiceNo: string,
-  supplier: string,
-): VariantQty[] {
-  const map = new Map<string, VariantQty>();
-  for (const e of findInvoiceDuplicates(ledger, invoiceNo, supplier)) {
+/** Kolejny wolny batchId dla tej bazy: pierwszy zapis = baza, kolejne „baza#2", „baza#3"… */
+export function nextBatchId(ledger: LedgerEvent[], base: string): string {
+  const used = new Set(ledger.filter((e) => e.batchId).map((e) => e.batchId as string));
+  if (!used.has(base)) return base;
+  let n = 2;
+  while (used.has(`${base}#${n}`)) n++;
+  return `${base}#${n}`;
+}
+
+export interface LedgerBatch {
+  batchId: string;
+  invoiceNo: string;
+  supplier: string;
+  /** Najwcześniejsza data przyjęcia zdarzeń partii (ISO). */
+  at: string;
+  /** Ilości per wariant po odjęciu cofnięć (bez pozycji o ilości ≤ 0). */
+  items: VariantQty[];
+}
+
+/**
+ * Partie dostaw z ledgera — grupowane po batchId (NIGDY po numerze faktury). Cofnięcia
+ * (ADJUSTMENT z batchId i voidsEventId) odejmują ilości; partia bez pozostałych pozycji znika.
+ */
+export function batchesFromLedger(ledger: LedgerEvent[]): LedgerBatch[] {
+  const map = new Map<string, LedgerBatch & { sums: Map<string, VariantQty> }>();
+  const add = (e: LedgerEvent, qty: number) => {
+    const id = e.batchId as string;
+    let b = map.get(id);
+    if (!b) {
+      b = { batchId: id, invoiceNo: e.invoiceNo ?? "", supplier: e.supplier ?? "", at: e.at, items: [], sums: new Map() };
+      map.set(id, b);
+    }
+    if (e.at < b.at) b.at = e.at;
     const k = `${e.productId}::${e.presentationId}`;
-    const cur = map.get(k);
-    if (cur) cur.qty += e.qty;
-    else map.set(k, { productId: e.productId, presentationId: e.presentationId, qty: e.qty });
+    const cur = b.sums.get(k);
+    if (cur) cur.qty += qty;
+    else b.sums.set(k, { productId: e.productId, presentationId: e.presentationId, qty });
+  };
+  for (const e of ledger) if (e.type === "DELIVERY" && e.batchId) add(e, e.qty);
+  for (const e of ledger) if (e.type === "ADJUSTMENT" && e.batchId && e.voidsEventId && map.has(e.batchId)) add(e, e.qty);
+  const out: LedgerBatch[] = [];
+  for (const { sums, ...b } of map.values()) {
+    const items = [...sums.values()].filter((i) => i.qty > 0);
+    if (items.length > 0) out.push({ ...b, items });
   }
-  return [...map.values()];
+  return out;
 }
 
 function fnv1a(str: string): string {

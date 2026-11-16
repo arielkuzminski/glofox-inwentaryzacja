@@ -27,6 +27,9 @@ export interface StockUpdateFile {
   schemaVersion: 1 | 2;
   /** Identyfikator partii zapisu — bookmarklet nie zapisze drugi raz tego samego (delta by się podwoiła). */
   batchId?: string;
+  /** Faktura, z której pochodzi dostawa (bookmarklet może ostrzec o produkt+delta). */
+  invoiceNo?: string;
+  supplier?: string;
   createdAt: string;
   branchId?: string;
   snapshotSource: string;
@@ -147,7 +150,14 @@ export interface DeliveryInput {
 export function buildDeliveryUpdate(
   deliveries: DeliveryInput[],
   catalog: Product[],
-  opts: { branchId?: string; now?: string; batchId?: string; snapshotSource?: string } = {},
+  opts: {
+    branchId?: string;
+    now?: string;
+    batchId?: string;
+    snapshotSource?: string;
+    invoiceNo?: string;
+    supplier?: string;
+  } = {},
 ): StockUpdatePlan {
   const now = opts.now ?? new Date().toISOString();
   const skipped: StockUpdateSkipped[] = [];
@@ -185,6 +195,8 @@ export function buildDeliveryUpdate(
       kind: STOCK_UPDATE_KIND,
       schemaVersion: 2,
       batchId: opts.batchId ?? `dostawa-${now}`,
+      ...(opts.invoiceNo ? { invoiceNo: opts.invoiceNo } : {}),
+      ...(opts.supplier ? { supplier: opts.supplier } : {}),
       createdAt: now,
       branchId: opts.branchId,
       snapshotSource: opts.snapshotSource ?? "",
