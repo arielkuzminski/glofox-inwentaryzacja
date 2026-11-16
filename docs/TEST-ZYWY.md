@@ -1,7 +1,7 @@
 # Test żywy na app.glofox.com — lista kontrolna
 
 **Dla kogo:** dla Ciebie, przy komputerze, w klubie. **Ile to trwa:** ok. 45–60 minut.
-**Kolejność wykonania: przygotowanie → A (kroki A0–A2) → D → A3 → B → C.**
+**Kolejność wykonania: przygotowanie → A (kroki A0–A2) → D → A3 → B → C.** (D2 wykonujesz w środku D.)
 **Po co:** sprawdzamy na prawdziwym Glofoxie, że zapis stanów, zakładanie produktu z VAT
 i import faktury działają tak, jak w testach — **zanim** użyjesz ich przy prawdziwej dostawie.
 
@@ -110,8 +110,11 @@ Na karcie Glofox odśwież Store — produkt ma stan **N+1**.
    **„Pobierz plik aktualizacji”**.
 4. Na karcie Glofox: **„Glofox ← stany”** → wskaż plik → w oknie sprawdź **Było N+1, Będzie N,
    różnica −1** → **„TAK, zapisz”**.
-5. W panelu → **Dostawy**, w historii znajdź dostawę +1 i kliknij **„cofnij”** — ewidencja
-   panelu też wraca do zera (ślad korekty zostaje, to normalne).
+5. W panelu → **Dostawy**, w historii znajdź dostawę +1 (z notatką `TEST-A1`) i kliknij **„cofnij”**
+   — ewidencja panelu też wraca do zera (ślad korekty zostaje, to normalne). Jeśli w teście D2
+   zapisałeś w panelu drugi wpis `TEST-A1`, cofnij **także jego** (to wpis tylko w panelu —
+   do Glofoxa nic nie poszło). W pełni cofnięty zapis traci w historii przycisk
+   „Pobierz plik aktualizacji”, a dostawa dostaje napis „cofnięta”.
 
 ✅ **Powodzenie:** „Zapisano i sprawdzono: 1 z 1”, a w Glofoxie produkt znów ma **dokładnie N**.
 
@@ -209,31 +212,53 @@ kliknąć „Zapisz dostawę” — przycisk ma być **szary**, a nad tabelą ma
 
 ---
 
-## Test D — ten sam plik drugi raz (nic nie może się zapisać)
+## Test D — to samo drugi raz (nic nie może się zapisać podwójnie)
 
-**Co sprawdzamy:** czy bookmarklet nie dołoży dostawy podwójnie, gdy ktoś wczyta ten sam plik jeszcze raz.
-Robisz to **zaraz po teście A (krok A2)**, w **tej samej przeglądarce** (pamięć zapisanych partii
-trzyma się w przeglądarce, na karcie Glofoxa).
+**Co sprawdzamy:** czy bookmarklet nie dołoży dostawy podwójnie — raz gdy wczytasz **ten sam plik**
+(D1), raz gdy ta sama faktura trafi do panelu **drugi raz** i powstanie **nowy** plik (D2).
+Robisz to **zaraz po teście A (krok A2)**, w **tej samej przeglądarce** (pamięć zapisanych
+partii trzyma się w przeglądarce, na karcie Glofoxa).
+
+### D1. Ten sam plik
 
 1. Na karcie **app.glofox.com** (Store) kliknij zakładkę **„Glofox ← stany”** i wskaż **ten sam plik**
    z kroku A2.5.
 2. Wyskoczy okienko: **„ta partia (…) była już w całości zapisana w tej przeglądarce … OK = przerwij
    (zalecane), Anuluj = zapisz mimo to”**. Kliknij **OK**.
-3. Okno bookmarkletu się **nie otwiera**, nic się nie zapisuje. Odśwież Store — stan produktu nadal **N+1**
-   (jeszcze **przed** powrotem z testu A3).
+3. Okno bookmarkletu się **nie otwiera**, nic się nie zapisuje. Odśwież Store — stan produktu nadal **N+1**.
 
-✅ **Powodzenie:** pytanie „ta partia … była już w całości zapisana”, po **OK** stan bez zmian.
+✅ **Powodzenie D1:** pytanie „w całości zapisana”, po **OK** stan bez zmian.
 
-**Wariant bez pliku (opcjonalnie):** w panelu → **Dostawy → Historia dostaw** kliknij
-**„Pobierz plik aktualizacji dla faktury TEST-A1”**. To plik odtworzony z ewidencji — ma ten sam
-identyfikator partii, więc bookmarklet też zapyta „ta partia była już zapisana” (kliknij **OK**).
+**Wariant bez pliku (opcjonalnie):** w panelu → **Dostawy → Historia dostaw** kliknij przycisk
+**„Pobierz plik aktualizacji dla faktury TEST-A1, zapis z …”**. Plik jest identyczny z oryginałem
+(to samo `batchId`), więc bookmarklet też zapyta „ta partia była już zapisana” — kliknij **OK**.
 
-> **Nigdy nie klikaj „Anuluj”** w tym okienku w tym teście — to „zapisz mimo to” i produkt dostałby
-> kolejne +1 (stan N+2).
+### D2. Ta sama faktura wpisana w panelu drugi raz (nowa partia)
+
+1. Panel → **Dostawy → Import faktury dostawy** → wklej **tę samą linię** co w A2
+   (`<EAN>;<nazwa>;1`) → **Wczytaj pozycje** → **Numer faktury: `TEST-A1`**.
+2. Panel ostrzeże: **„Ta faktura była już wpisana dnia …; wpisać drugi raz?”**, a **„Zapisz dostawę”** będzie
+   szary. Zaznacz **„tak, wpisz drugi raz”** i kliknij **„Zapisz dostawę”**. Powstaje **nowa partia**
+   (w historii drugi przycisk, z dopiskiem **„wpis #2”**, bo treść ta sama).
+3. **„Pobierz plik aktualizacji”** (z panelu pod tabelą, albo przyciskiem **„… (wpis #2) …”** z historii).
+4. Na karcie Glofox: **„Glofox ← stany”** → wskaż ten **nowy** plik. Tym razem **nie** będzie pytania
+   o całą partię (to inna partia) — za to w oknie pojawi się **żółta ramka
+   „⚠ Wygląda na już zapisane: ten sam produkt i ilość zostały zapisane niedawno z innej partii …”**
+   z naszym produktem i polem **„Pomiń …” zaznaczonym**. Zostaw zaznaczone.
+5. Okno nie ma nic do zapisania (przycisk **„TAK, zapisz (0 zmian)”**) — kliknij **Anuluj/Zamknij**.
+   Odśwież Store: stan nadal **N+1**.
+
+✅ **Powodzenie D2:** żółte ostrzeżenie „Wygląda na już zapisane”, pominięcie zaznaczone domyślnie,
+stan w Glofoxie bez zmian.
+
+> **Nigdy nie klikaj „Anuluj” w okienku „ta partia była już w całości zapisana”** i **nie odznaczaj**
+> pominięcia w teście D2 ani nie klikaj „Zapisz wszystkie” — produkt dostałby kolejne +1 (stan N+2).
 >
 > Gdyby zapis A2 kiedyś przerwał się w połowie (błąd, zamknięta karta), ponowne wczytanie pliku zachowa się
 > inaczej: okno pokaże **„Wiersze już zapisane wcześniej (pominę…)”** i zapisze tylko brakujące wiersze.
 > To też jest poprawne — ale w tym teście spodziewamy się pytania „w całości zapisana”.
+>
+> Po D2 pamiętaj o **cofnięciu** drugiego wpisu `TEST-A1` w panelu (opis w A3.5).
 
 ---
 
@@ -243,7 +268,8 @@ identyfikator partii, więc bookmarklet też zapyta „ta partia była już zapi
 |------|--------------|
 | Przygotowanie | snapshot wczytany, Audyt VAT pokazuje rozkład stawek |
 | A | okno było/będzie zgodne, „Zapisano i sprawdzono: 1 z 1”, po powrocie stan = N |
-| D | drugi raz ten sam plik → pytanie „w całości zapisana”, po OK nic się nie zmienia |
+| D1 | drugi raz ten sam plik → pytanie „w całości zapisana”, po OK nic się nie zmienia |
+| D2 | ta sama faktura w panelu drugi raz → „Wygląda na już zapisane” z zaznaczonym pominięciem, stan bez zmian |
 | B | „nowych założonych z VAT: 1 z 1”, TEST nie jest w „Produkty bez VAT”, po sprzątaniu go nie ma |
 | C | 25 pozycji, brak ostrzeżeń, ta sama faktura drugi raz zablokowana, **żaden** zapis do Glofoxa |
 
@@ -272,6 +298,9 @@ Typowe objawy:
 - **Czerwone ✗ „VAT … NIE zapisał się”** → produkt jest założony, ale bez VAT. Nie zakładaj drugiego.
   Napisz do mnie i zrób zrzut; VAT ustawimy ręcznie.
 - **„Pominięte (brak w Glofoxie)”** → produktu nie ma w Glofoxie pod tym id (stary snapshot). Pobierz nowy.
+- **Okno z żółtą ramką „Wygląda na już zapisane” w teście, w którym go nie spodziewasz** (np. w teście B) →
+  ten sam produkt z tą samą ilością był zapisany niedawno z innej partii. Zostaw pominięcie zaznaczone
+  i napisz do mnie.
 - **Okno nie pojawia się / „potrzebuję świeżego tokenu”** → kliknij dowolną pozycję w menu Glofox
   (np. Members) i poczekaj kilka sekund; potem kliknij zakładkę jeszcze raz.
 

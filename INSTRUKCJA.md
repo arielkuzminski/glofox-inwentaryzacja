@@ -169,6 +169,11 @@ przejście: faktura → tabela dopasowań → zapis w panelu → zapis w Glofoxi
    czyta go u ciebie w przeglądarce (nic nie wysyła) i rozpoznaje dostawcę po
    sprzedawcy z faktury. Obsługiwane układy: **Trec / Bodypak**, **WK DZIK**,
    **SFD (Allnutrition)**, **Coca-Cola HBC**. Numer faktury i dostawca wypełnią się same.
+   > **Coca-Cola** liczy na fakturze **zgrzewki** (np. 6 zgrzewek „X12”). Panel sam
+   > przelicza je na **sztuki** z oznaczenia w nazwie (X12 → 12 szt., X6 → 6 szt.) i bierze
+   > cenę **za sztukę** z faktury — w kolumnie „Ilość (szt)” zobaczysz już sztuki (6 × 12 = 72).
+   > Sprawdź to okiem; pojemności (0,5 / 0,75 / 1,5 l) panel rozróżnia, więc kaucje się
+   > zgadzają.
    > **Nieznany układ faktury?** Panel napisze to wprost i niczego nie zgaduje. Wklej
    > wtedy pozycje w pole „Pozycje faktury” jako tekst `EAN;nazwa;ilość` (EAN może być
    > pusty), jedna pozycja w linii, i kliknij **Wczytaj pozycje** — albo wskaż plik
@@ -197,11 +202,16 @@ przejście: faktura → tabela dopasowań → zapis w panelu → zapis w Glofoxi
    | Status | Co znaczy | Co robisz |
    |--------|-----------|-----------|
    | **dopasowano** | EAN albo nazwa pasują do jednego produktu z pewnością | nic — wchodzi do dostawy |
-   | **do potwierdzenia** | panel podpowiada produkt, ale nie jest pewny (też gdy pasuje kilka wariantów, albo to karton/zgrzewka) | sprawdź podpowiedź i kliknij **potwierdź** albo wybierz inny produkt z listy (**szukaj w katalogu**) |
+   | **do potwierdzenia** | panel podpowiada produkt, ale nie jest pewny (też gdy to karton/zgrzewka) | sprawdź podpowiedź i kliknij **potwierdź** albo wybierz inny produkt z listy (**szukaj w katalogu**) |
    | **nowy produkt** | nie ma go w katalogu | wypełnij cenę i VAT — patrz „Nowe produkty” niżej |
    | **pominięty** | sam wyłączyłeś pozycję | **przywróć**, jeśli to pomyłka |
 
    Przyciski przy wierszu: **potwierdź**, **pomiń**, **przywróć**, **nowy**.
+
+   > **Remis wariantów:** gdy pasuje kilka wariantów równie dobrze (np. ten sam produkt
+   > w dwóch smakach), panel **nie podpowiada żadnego** i **nie ma przycisku „potwierdź”**.
+   > Wybierz właściwy wariant z listy rozwijanej w wierszu — dopiero wtedy wiersz może wejść
+   > do dostawy. Panel nie losuje.
 8. **Opakowania zbiorcze (karton, zgrzewka).** Gdy panel nie zna liczby sztuk w opakowaniu,
    wiersz ma pole **„szt/opak.”**. Wpisz, ile sztuk jest w jednym opakowaniu (np. karton
    shotów = 20, zgrzewka wody 0,85 l = 6) — panel pokaże `1 × 20 = 20`. **Panel sam
@@ -235,13 +245,25 @@ przejście: faktura → tabela dopasowań → zapis w panelu → zapis w Glofoxi
          „w toku”. Ponowne wczytanie tego samego pliku **pominie wiersze już zapisane** (zobaczysz
          „Wiersze już zapisane wcześniej (pominę…)”) i dopisze tylko brakujące. Przycisk
          **„Zapisz mimo to całość”** dokłada wszystko od nowa — używaj go tylko świadomie.
-       - Pod wynikiem zobaczysz osobno **„Pominięto (już zapisane wcześniej)”** oraz
+       - **„Wygląda na już zapisane”.** Jeśli w pliku jest ten sam produkt z tą samą ilością,
+         który ta przeglądarka zapisała **niedawno z INNEJ partii** (pamięć z ostatnich 7 dni),
+         okno pokaże żółtą ramkę z listą takich wierszy i polem wyboru **„Pomiń …”** przy każdym.
+         Domyślnie pominięte są wiersze zapisane **mniej niż 24 godziny temu** albo z **tej samej
+         faktury**; starsze są tylko oznaczone. Przyciski: **„Pomiń wszystkie podejrzane”** i
+         **„Zapisz wszystkie”**. Odznacz pole tylko wtedy, gdy na pewno przyjechała **druga**
+         taka sama dostawa.
+       - Raport po zapisie rozróżnia: **„Zapisano i sprawdzono”**, **„Pominięte jako już
+         zapisane”** (z powodem: partia już zapisana albo „wygląda na już zapisane”) oraz
          **„Pominięte jako duplikat”** (nowy produkt, który już istnieje w Glofoxie).
 
-> **Zgubiłeś plik aktualizacji?** W zakładce **Dostawy**, w **Historii dostaw**, jest przycisk
-> **„Pobierz plik aktualizacji dla faktury …”** — odtwarza plik z ewidencji panelu, z tym
-> samym identyfikatorem partii co oryginał (więc bookmarklet nie zapisze go drugi raz bez
-> pytania). Plik nie uwzględnia cofnięć ani nowych produktów.
+> **Zgubiłeś plik aktualizacji?** W zakładce **Dostawy**, w **Historii dostaw**, jest **jeden
+> przycisk na każdy zapis**: **„Pobierz plik aktualizacji dla faktury X (wpis #n), zapis z
+> <data>”** (przy pierwszym zapisie faktury bez „wpis #n”; drugi zapis tej samej treści ma
+> „wpis #2”). Plik jest zawsze **identyczny z oryginałem** (to samo `batchId`), więc bookmarklet
+> nie zapisze go drugi raz bez pytania. **Cofnięte dostawy są odjęte** od pliku, a w pełni
+> cofnięty zapis **nie ma przycisku**. W tabeli historii cofnięta dostawa ma napis
+> **„cofnięta”**. Plik nie zawiera nowych produktów. **Dostawy zapisane przed wprowadzeniem
+> tej funkcji nie mają przycisku** — dla nich trzeba mieć oryginalny plik.
 
 > **Pomyłka w panelu?** W historii dostaw kliknij **„cofnij”** — dopisze korektę (−ilość)
 > i poprawi rozbieżność księgową. Nic nie znika z ewidencji (ślad audytu zostaje); korekty
@@ -465,6 +487,14 @@ z `backups/` — panel **scali** go z bieżącym stanem (nic nie przepadnie).
   Kliknij **OK (przerwij)**. Anuluj tylko wtedy, gdy pierwszy zapis naprawdę nie przeszedł.
 - **Bookmarklet pokazuje „Wiersze już zapisane wcześniej (pominę…)”** → poprzedni zapis tego
   pliku został przerwany w połowie. To normalne: zapisze się tylko to, czego brakowało.
+- **Bookmarklet pokazuje żółtą ramkę „Wygląda na już zapisane”** → ten sam produkt z tą samą
+  ilością był zapisany niedawno z innej partii (np. tę samą fakturę wpisałeś w panelu drugi
+  raz). Zaznaczone wiersze zostaną pominięte. Odznacz je tylko wtedy, gdy to naprawdę druga,
+  osobna dostawa.
+- **Nie ma przycisku „potwierdź” przy wierszu** → remis wariantów: wybierz właściwy wariant
+  z listy rozwijanej w wierszu.
+- **W Historii dostaw brak przycisku pliku dla starej dostawy** → została zapisana przed
+  wprowadzeniem tej funkcji albo cała została cofnięta. Użyj oryginalnego pliku.
 - **Panel: „Zapisz dostawę” jest szary** → sprawdź: (a) data przyjęcia jest poprawna,
   (b) są wiersze „dopasowano” albo nowe produkty z ceną i VAT, (c) nie ma niezaznaczonego
   „rozumiem, zapisz mimo to” (ostrzeżenia parsera) ani „tak, wpisz drugi raz” (faktura

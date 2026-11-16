@@ -433,7 +433,8 @@
           <p>
             Zakładka <strong>Dostawy</strong> → <strong>Import faktury dostawy</strong> →
             wskaż plik <strong>PDF</strong> (Trec/Bodypak, WK DZIK, SFD, Coca-Cola HBC).
-            Panel czyta go u ciebie w przeglądarce. Numer, dostawca i data wypełnią się
+            Panel czyta go u ciebie w przeglądarce. Coca-Cola liczy w zgrzewkach — panel
+            sam przelicza je na sztuki z „X12”/„X6” w nazwie. Numer, dostawca i data wypełnią się
             same. Nowy układ albo awaria? Wklej pozycje jako <code>EAN;nazwa;ilość</code>
             i wpisz numer faktury ręcznie. Pole <strong>Data</strong> to <strong>data przyjęcia
             towaru</strong> — popraw je, jeśli towar przyjechał innego dnia.
@@ -447,7 +448,8 @@
           <p>
             <strong>dopasowano</strong> — wchodzi do dostawy. <strong>do potwierdzenia</strong> —
             sprawdź podpowiedź i kliknij <strong>potwierdź</strong> albo wybierz inny produkt
-            (tak samo karton, zgrzewka i wiele pasujących wariantów).
+            (tak samo karton i zgrzewka). Gdy pasuje kilka wariantów równie dobrze, panel nie
+            podpowiada żadnego i nie ma „potwierdź” — wybierz wariant z listy.
             <strong>nowy produkt</strong> — nie ma go w katalogu (patrz niżej).
             Pomarańczowa ramka nad tabelą (suma ≠ faktura, „nierozpoznany wiersz”, kaucje)
             znaczy, że czegoś nie odczytano. <strong>Zapis jest wtedy zablokowany</strong>,
@@ -501,11 +503,21 @@
         <strong>tylko brakujące</strong> wiersze („już zapisane wcześniej” zostaną pominięte).
       </p>
     </div>
+    <div class="note warn">
+      <p>
+        <strong>„Wygląda na już zapisane”:</strong> ten sam produkt i ilość zapisane niedawno
+        z <em>innej</em> partii (np. faktura wpisana w panelu drugi raz). Wiersze młodsze niż
+        24 godziny albo z tej samej faktury są domyślnie pominięte; przyciski
+        <strong>Pomiń wszystkie podejrzane</strong> / <strong>Zapisz wszystkie</strong>.
+        Odznacz pominięcie tylko, gdy to naprawdę druga dostawa.
+      </p>
+    </div>
     <div class="note">
       <p>
-        Zgubiłeś plik? W <strong>Historii dostaw</strong> kliknij
-        <strong>Pobierz plik aktualizacji dla faktury …</strong> — odtworzy go z ewidencji
-        z tym samym identyfikatorem partii.
+        Zgubiłeś plik? W <strong>Historii dostaw</strong> jest jeden przycisk na każdy zapis:
+        <strong>Pobierz plik aktualizacji dla faktury … (wpis #n), zapis z …</strong>. Plik jest
+        identyczny z oryginałem, cofnięte dostawy są odjęte, a w pełni cofnięty zapis nie ma
+        przycisku. Dostawy sprzed tej funkcji przycisku nie mają.
       </p>
     </div>
     <div class="note">
@@ -563,6 +575,18 @@
         <div>
           <h3>„To jest faktura korygująca — import jej nie obsługuje”</h3>
           <p>Korekta (albo ujemne ilości) nie może wejść jako dostawa. Popraw stany ręcznie w Glofoxie.</p>
+        </div>
+      </div>
+      <div class="trap">
+        <div>
+          <h3>Nie ma przycisku „potwierdź”</h3>
+          <p>Remis wariantów — wybierz właściwy wariant z listy rozwijanej w wierszu.</p>
+        </div>
+      </div>
+      <div class="trap">
+        <div>
+          <h3>„Wygląda na już zapisane”</h3>
+          <p>To samo zapisałeś niedawno z innej partii. Zaznaczone wiersze zostaną pominięte — odznacz tylko przy drugiej, osobnej dostawie.</p>
         </div>
       </div>
       <div class="trap">

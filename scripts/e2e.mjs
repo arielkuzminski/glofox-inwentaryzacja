@@ -239,7 +239,7 @@ async function deliveryFlow() {
     // Historia dostaw odtwarza plik aktualizacji z ledgera (to samo batchId co oryginał).
     const [again] = await Promise.all([
       p.waitForEvent("download"),
-      p.getByRole("button", { name: "Pobierz plik aktualizacji dla faktury TEST-A1" }).click(),
+      p.getByRole("button", { name: /dla faktury TEST-A1, zapis z/ }).click(),
     ]);
     const againPath = resolve(OUT, "odtworzony-" + again.suggestedFilename());
     await again.saveAs(againPath);
@@ -257,6 +257,22 @@ async function deliveryFlow() {
     await p.getByLabel("Wpisz drugi raz tę fakturę").check();
     assert.equal(await zapisz.isDisabled(), false, "po potwierdzeniu zapis ma być możliwy");
     log("dostawa: ta sama faktura drugi raz — blokada i odblokowanie checkboxem");
+
+    // Drugi zapis tej samej faktury = NOWE batchId i osobny przycisk w historii
+    // (ta sama treść zapisu dałaby „#2”, inna treść — inny skrót).
+    await zapisz.click();
+    const przyciski = p.getByRole("button", { name: /^Pobierz plik aktualizacji dla faktury TEST-A1/ });
+    assert.equal(await przyciski.count(), 2, "każdy zapis ma mieć własny przycisk pliku w historii");
+    const ids = new Set();
+    for (let i = 0; i < 2; i++) {
+      const [d] = await Promise.all([p.waitForEvent("download"), przyciski.nth(i).click()]);
+      const dp = resolve(OUT, `zapis${i}-` + d.suggestedFilename());
+      await d.saveAs(dp);
+      ids.add(JSON.parse(readFileSync(dp, "utf8")).batchId);
+    }
+    assert.equal(ids.size, 2, "dwa zapisy muszą mieć różne batchId");
+    assert.ok(ids.has(plan.batchId), "pierwszy zapis zachowuje swoje batchId");
+    log("dostawa: drugi zapis tej samej faktury ma własne batchId i własny przycisk");
   } finally {
     await ctx.close();
   }
