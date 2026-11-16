@@ -10,7 +10,8 @@
  * pakiety: libnspr4 libnss3 libasound2).
  */
 import { chromium } from "playwright";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import net from "node:net";
 import { strict as assert } from "node:assert";
 import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
@@ -45,27 +46,61 @@ for (const f of [SNAP, ...CASES.map((c) => resolve(RD, c.file))]) {
 }
 
 let dev = null;
-if (!process.env.BASE_URL) {
-  dev = spawn("npm", ["run", "dev", "--", "--port", PORT, "--strictPort"], { cwd: ROOT, stdio: "pipe" });
-  let out = "";
-  dev.stdout.on("data", (d) => (out += d));
-  dev.stderr.on("data", (d) => (out += d));
-  const t0 = Date.now();
-  while (!/Local:/.test(out)) {
-    if (Date.now() - t0 > 30000 || dev.exitCode !== null) {
-      console.error("dev server nie wstał:\n" + out);
-      dev.kill();
+/** Ubija całą grupę procesów vite (detached) — nie zostaje sierota na porcie. */
+function killDev() {
+  if (!dev || dev.pid === undefined) return;
+  try {
+    process.kill(-dev.pid, "SIGTERM");
+  } catch {
+    /* już zakończony */
+  }
+  dev = null;
+}
+process.on("SIGINT", () => {
+  killDev();
+  process.exit(130);
+});
+process.on("SIGTERM", () => {
+  killDev();
+  process.exit(143);
+});
+
+const portFree = (port) =>
+  new Promise((res) => {
+    const sock = net.connect({ port: Number(port), host: "127.0.0.1" });
+    sock.once("connect", () => (sock.destroy(), res(false)));
+    sock.once("error", () => res(true));
+  });
+
+let failed = false;
+let browser = null;
+try {
+  if (!process.env.BASE_URL) {
+    if (!(await portFree(PORT))) {
+      console.error(`Port ${PORT} jest zajęty — ustaw inny PORT albo zabij stary serwer.`);
       process.exit(1);
     }
-    await new Promise((r) => setTimeout(r, 200));
+    // bookmarklety są generowane przez npm; vite odpalamy BEZPOŚREDNIO (bez pośredniczącego npm/sh),
+    // w osobnej grupie procesów, żeby dało się go zabić razem z potomkami
+    execFileSync("node", ["scripts/build-bookmarklet.mjs"], { cwd: ROOT, stdio: "ignore" });
+    dev = spawn(resolve(ROOT, "node_modules/.bin/vite"), ["--port", PORT, "--strictPort"], {
+      cwd: ROOT,
+      stdio: "pipe",
+      detached: true,
+    });
+    let out = "";
+    dev.stdout.on("data", (d) => (out += d));
+    dev.stderr.on("data", (d) => (out += d));
+    const t0 = Date.now();
+    while (!/Local:/.test(out)) {
+      if (Date.now() - t0 > 30000 || dev.exitCode !== null) throw new Error("dev server nie wstał:\n" + out);
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    log(`dev server na :${PORT}`);
   }
-  log(`dev server na :${PORT}`);
-}
 
-const executablePath = findChromium() ?? undefined;
-const browser = await chromium.launch(executablePath ? { executablePath } : {});
-let failed = false;
-try {
+  const executablePath = findChromium() ?? undefined;
+  browser = await chromium.launch(executablePath ? { executablePath } : {});
   for (const c of CASES) {
     const page = await browser.newPage();
     const external = [];
@@ -130,9 +165,26 @@ try {
     } else log(`✓ ${c.label}`);
     await page.close();
   }
+} catch (e) {
+  failed = true;
+  console.error("✗ e2e przerwany:", e?.message ?? e);
 } finally {
-  await browser.close();
-  dev?.kill();
+  await browser?.close().catch(() => {});
+  const hadDev = dev !== null;
+  killDev();
+  if (hadDev) {
+    // test: po zakończeniu port musi być wolny
+    let free = false;
+    for (let i = 0; i < 25 && !free; i++) {
+      free = await portFree(PORT);
+      if (!free) await new Promise((r) => setTimeout(r, 200));
+    }
+    if (free) log(`port :${PORT} wolny po zakończeniu`);
+    else {
+      failed = true;
+      console.error(`✗ port :${PORT} nadal zajęty po zakończeniu testu`);
+    }
+  }
 }
 if (failed) process.exit(1);
 console.log("E2E PDF: OK");

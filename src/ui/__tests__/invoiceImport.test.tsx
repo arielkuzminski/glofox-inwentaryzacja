@@ -41,6 +41,10 @@ const snap: GlofoxSnapshot = {
   products: [
     { productId: "whey", name: "6PAK 80 WHEY PROTEIN 908G BANANA 5902811811392", presentations: [{ presentationId: "v1", name: "", stock: 5, price: 100 }] },
     { productId: "d3", name: "6PAK EL D3 2000 IU  90cap 5902811812566", presentations: [{ presentationId: "v2", name: "", stock: 7, price: 50 }] },
+    { productId: "two", name: "DWUWARIANTOWY 5901111111111", presentations: [
+      { presentationId: "a", name: "S", stock: 1, price: 5 },
+      { presentationId: "b", name: "M", stock: 1, price: 5 },
+    ] },
     { productId: "shaker", name: "SHAKER 6PAK BIAŁY", presentations: [{ presentationId: "v3", name: "", stock: 1, price: 30 }] },
   ],
   sales: [],
@@ -272,7 +276,7 @@ describe("poprawki z przeglądu (#9–#16)", () => {
     const c3 = render(<Harness />);
     loadInv(c3);
     fireEvent.click(saveBtn(c3));
-    fireEvent.click(c3.getByText("Pobierz plik aktualizacji dla faktury FS 77"));
+    fireEvent.click(c3.getByText(/Pobierz plik aktualizacji dla faktury FS 77/));
     const calls = vi.mocked(downloadBlob).mock.calls;
     const again = JSON.parse(await blobText(calls[calls.length - 1][1]));
     expect(again.batchId).toBe(first.batchId);
@@ -299,5 +303,69 @@ describe("poprawki z przeglądu (#9–#16)", () => {
     const c = render(<Harness />);
     loadInv(c, '[{"name":"6PAK 80 WHEY PROTEIN 908g BANANA","qty":1}]');
     expect(within(c.getAllByTestId("import-row")[0]).getByText("dopasowano")).toBeTruthy();
+  });
+
+  it("A: jeden batchId na zapis, drugi zapis tej samej faktury = #2; plik per batchId", async () => {
+    const c = render(<Harness />);
+    loadInv(c);
+    fireEvent.click(saveBtn(c));
+    const ids1 = new Set(latest.ledger.filter((e) => e.type === "DELIVERY").map((e) => e.batchId));
+    expect(ids1.size).toBe(1);
+    loadInv(c);
+    fireEvent.click(c.getByLabelText("Wpisz drugi raz tę fakturę"));
+    fireEvent.click(saveBtn(c));
+    const ids = [...new Set(latest.ledger.filter((e) => e.type === "DELIVERY").map((e) => e.batchId))];
+    expect(ids).toHaveLength(2);
+    expect(ids[1]).toBe(ids[0] + "#2");
+    const buttons = c.getAllByText(/Pobierz plik aktualizacji dla faktury FS 77/);
+    expect(buttons).toHaveLength(2);
+    fireEvent.click(buttons.find((b) => /#2/.test(b.textContent ?? ""))!);
+    const calls = vi.mocked(downloadBlob).mock.calls;
+    const f = JSON.parse(await blobText(calls[calls.length - 1][1]));
+    expect(f.batchId).toBe(ids[1]);
+    expect(f.invoiceNo).toBe("FS 77");
+    expect(f.supplier).toBe("Trec");
+    expect(f.items[0].delta).toBe(3); // tylko ten zapis, nie suma obu
+  });
+
+  it("B: cofnięcie dostawy tworzy korektę z batchId/voidsEventId; plik odejmuje cofnięte; cała partia cofnięta = brak przycisku", async () => {
+    vi.stubGlobal("confirm", () => true);
+    const c = render(<Harness />);
+    loadInv(c, JSON.stringify({ invoiceNo: "FS 80", supplier: "Trec", lines: [
+      { name: "6PAK 80 WHEY PROTEIN 908g BANANA", qty: 3 },
+      { name: "SHAKER 6PAK BIAŁY", qty: 2 },
+    ] }));
+    fireEvent.click(saveBtn(c));
+    const del = latest.ledger.filter((e) => e.type === "DELIVERY");
+    expect(del).toHaveLength(2);
+    fireEvent.click(c.getAllByText("cofnij")[0]);
+    const adj = latest.ledger.filter((e) => e.type === "ADJUSTMENT");
+    expect(adj).toHaveLength(1);
+    expect(adj[0]).toMatchObject({ batchId: del[0].batchId, invoiceNo: "FS 80", supplier: "Trec" });
+    expect([del[0].id, del[1].id]).toContain(adj[0].voidsEventId);
+    fireEvent.click(c.getByText(/Pobierz plik aktualizacji dla faktury FS 80/));
+    const calls = vi.mocked(downloadBlob).mock.calls;
+    const f = JSON.parse(await blobText(calls[calls.length - 1][1]));
+    expect(f.items).toHaveLength(1);
+    // druga dostawa tej partii: cofnięta pozycja nie ma już przycisku „cofnij" (nie cofniesz dwa razy)
+    expect(c.getAllByText("cofnij")).toHaveLength(1);
+    expect(c.getByText("cofnięta")).toBeTruthy();
+    fireEvent.click(c.getAllByText("cofnij")[0]);
+    expect(c.queryByText(/Pobierz plik aktualizacji dla faktury FS 80/)).toBeNull();
+    vi.unstubAllGlobals();
+  });
+
+  it("E/#8: remis wariantów — brak 'potwierdź', wybór z selecta ustawia dopasowanie i gasi ostrzeżenie", () => {
+    const c = render(<Harness />);
+    loadInv(c, '[{"name":"DWUWARIANTOWY","qty":1}]');
+    const row = c.getAllByTestId("import-row")[0];
+    expect(within(row).getByText("do potwierdzenia")).toBeTruthy();
+    expect(within(row).queryByText("potwierdź")).toBeNull();
+    expect(within(row).getByText(/kilka wariantów/)).toBeTruthy();
+    expect((within(row).getByLabelText("Dopasowanie wiersza 1") as HTMLSelectElement).value).toBe("");
+    fireEvent.change(within(row).getByLabelText("Dopasowanie wiersza 1"), { target: { value: "two::b" } });
+    const after = c.getAllByTestId("import-row")[0];
+    expect(within(after).getByText("dopasowano")).toBeTruthy();
+    expect(within(after).queryByText(/kilka wariantów/)).toBeNull();
   });
 });

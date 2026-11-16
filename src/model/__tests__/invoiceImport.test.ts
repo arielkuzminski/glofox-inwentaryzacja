@@ -281,10 +281,12 @@ import {
   findInvoiceDuplicates,
   invoiceBatchId,
   parseDeliveryDate,
-  deliveriesForInvoice,
+  batchesFromLedger,
+  nextBatchId,
+  normSupplier,
 } from "../invoiceImport";
 import { emptyReport } from "../types";
-import { ingestSnapshot, recordDelivery } from "../ledger";
+import { ingestSnapshot, recordAdjustment, recordDelivery } from "../ledger";
 
 describe("#11 równe score kilku wariantów → ask", () => {
   it("produkt z dwoma wariantami o tej samej nazwie nie jest 'matched'", () => {
@@ -299,6 +301,11 @@ describe("#11 równe score kilku wariantów → ask", () => {
     const [r] = buildImportRows([{ name: "PRODUKT DWUWARIANTOWY", qty: 1 }], [two]);
     expect(r.status).toBe("ask");
     expect(r.ambiguous).toBe(true);
+    expect(r.chosen).toBeUndefined(); // człowiek wybiera wariant sam (E)
+    // #8: po wyborze wariantu remis znika
+    const picked = chooseVariant(r, { productId: "two", presentationId: "b" });
+    expect(picked.status).toBe("matched");
+    expect(picked.ambiguous).toBeFalsy();
     expect(rowReady(r)).toBe(false);
     const [e] = buildImportRows([{ name: "x", ean: "5901111111111", qty: 1 }], [two]);
     expect(e.status).toBe("ask");
@@ -352,18 +359,59 @@ describe("#9 batchId, duplikat faktury, odtworzenie z ledgera", () => {
   it("findInvoiceDuplicates znajduje wcześniejszy wpis tej samej faktury (ten sam dostawca lub brak dostawcy)", () => {
     expect(findInvoiceDuplicates(withInvoice.ledger, "FS 363", "Trec")).toHaveLength(1);
     expect(findInvoiceDuplicates(withInvoice.ledger, " fs 363 ", "trec")).toHaveLength(1);
-    expect(findInvoiceDuplicates(withInvoice.ledger, "FS 363", "")).toHaveLength(1);
+    // C: zdarzenie z dostawcą NIE pasuje do pustego dostawcy (i odwrotnie); normalizacja spacji/wielkości liter
+    expect(findInvoiceDuplicates(withInvoice.ledger, "FS 363", "")).toHaveLength(0);
+    expect(findInvoiceDuplicates(withInvoice.ledger, "FS 363", "  TREC  ")).toHaveLength(1);
+    expect(normSupplier("  Trec   Nutrition  Sp. ")).toBe("trec nutrition sp.");
     expect(findInvoiceDuplicates(withInvoice.ledger, "FS 363", "Inny")).toHaveLength(0);
     expect(findInvoiceDuplicates(withInvoice.ledger, "FS 999", "Trec")).toHaveLength(0);
     expect(findInvoiceDuplicates(withInvoice.ledger, "", "Trec")).toHaveLength(0);
   });
-  it("deliveriesForInvoice odtwarza pozycje (sumy per wariant) z ledgera", () => {
-    let rep = withInvoice;
-    rep = recordDelivery(rep, { productId: "a", presentationId: "v", qty: 2, at: "2026-11-13T12:00:00.000Z", source: "invoice", invoiceNo: "FS 363", supplier: "Trec" });
-    rep = recordDelivery(rep, { productId: "z", presentationId: "z", qty: 9, at: "2026-11-13T12:00:00.000Z", source: "invoice", invoiceNo: "FS 1", supplier: "Trec" });
-    expect(deliveriesForInvoice(rep.ledger, "FS 363", "Trec")).toEqual([
-      { productId: "a", presentationId: "v", qty: 5 },
-    ]);
+});
+
+describe("batchId w ledgerze (A, B)", () => {
+  const D = (over: Record<string, unknown>) => ({
+    productId: "a", presentationId: "v", qty: 1, at: "2026-11-13T12:00:00.000Z",
+    source: "invoice", invoiceNo: "FS 363", supplier: "Trec", batchId: "B1", ...over,
+  });
+  it("nextBatchId: pierwszy zapis = baza, kolejny z tą samą bazą dostaje #2, potem #3", () => {
+    let rep = emptyReport();
+    expect(nextBatchId(rep.ledger, "dostawa-Trec-FS_363-abc")).toBe("dostawa-Trec-FS_363-abc");
+    rep = recordDelivery(rep, D({ batchId: "dostawa-Trec-FS_363-abc" }) as never);
+    expect(nextBatchId(rep.ledger, "dostawa-Trec-FS_363-abc")).toBe("dostawa-Trec-FS_363-abc#2");
+    rep = recordDelivery(rep, D({ batchId: "dostawa-Trec-FS_363-abc#2" }) as never);
+    expect(nextBatchId(rep.ledger, "dostawa-Trec-FS_363-abc")).toBe("dostawa-Trec-FS_363-abc#3");
+  });
+  it("batchesFromLedger grupuje po batchId (nie po numerze faktury) i sumuje per wariant", () => {
+    let rep = emptyReport();
+    rep = recordDelivery(rep, D({ qty: 3 }) as never);
+    rep = recordDelivery(rep, D({ qty: 2 }) as never);
+    rep = recordDelivery(rep, D({ batchId: "B2", qty: 7 }) as never); // ta sama faktura, drugi zapis
+    const b = batchesFromLedger(rep.ledger);
+    expect(b.map((x) => x.batchId).sort()).toEqual(["B1", "B2"]);
+    expect(b.find((x) => x.batchId === "B1")?.items).toEqual([{ productId: "a", presentationId: "v", qty: 5 }]);
+    expect(b[0]).toMatchObject({ invoiceNo: "FS 363", supplier: "Trec" });
+  });
+  it("cofnięcie (ADJUSTMENT z voidsEventId i batchId) odejmuje ilość; zero znika; cała partia cofnięta = brak partii", () => {
+    let rep = emptyReport();
+    rep = recordDelivery(rep, D({ qty: 3 }) as never);
+    rep = recordDelivery(rep, D({ productId: "b", presentationId: "w", qty: 2 }) as never);
+    const ev = rep.ledger.filter((e) => e.type === "DELIVERY");
+    rep = recordAdjustment(rep, {
+      productId: "b", presentationId: "w", qty: -2, at: "2026-11-14T12:00:00.000Z",
+      batchId: "B1", invoiceNo: "FS 363", supplier: "Trec", voidsEventId: ev[1].id,
+    });
+    expect(batchesFromLedger(rep.ledger)[0].items).toEqual([{ productId: "a", presentationId: "v", qty: 3 }]);
+    rep = recordAdjustment(rep, {
+      productId: "a", presentationId: "v", qty: -3, at: "2026-11-14T12:00:00.000Z",
+      batchId: "B1", invoiceNo: "FS 363", supplier: "Trec", voidsEventId: ev[0].id,
+    });
+    expect(batchesFromLedger(rep.ledger)).toEqual([]);
+  });
+  it("ADJUSTMENT bez batchId (zwykła korekta) nie wpływa na partie", () => {
+    let rep = recordDelivery(emptyReport(), D({ qty: 3 }) as never);
+    rep = recordAdjustment(rep, { productId: "a", presentationId: "v", qty: -1, at: "2026-11-14T12:00:00.000Z" });
+    expect(batchesFromLedger(rep.ledger)[0].items[0].qty).toBe(3);
   });
 });
 
@@ -439,5 +487,20 @@ describe("unitsPerPack (faktura Coca-Cola HBC)", () => {
       water,
     );
     expect(expiryBatchesFor(chooseVariant(r, r.chosen!))[0].qty).toBe(24);
+  });
+});
+
+import { buildDeliveryUpdate } from "../stockUpdate";
+
+describe("D: plik aktualizacji niesie invoiceNo i supplier", () => {
+  it("buildDeliveryUpdate wypełnia invoiceNo/supplier (schemaVersion bez zmian)", () => {
+    const plan = buildDeliveryUpdate([{ productId: "whey", presentationId: "v-whey", qty: 1 }], catalog, {
+      batchId: "B", invoiceNo: "FS 363", supplier: "Trec",
+    });
+    expect(plan.file.invoiceNo).toBe("FS 363");
+    expect(plan.file.supplier).toBe("Trec");
+    expect(plan.file.schemaVersion).toBe(2);
+    const bare = buildDeliveryUpdate([], catalog, {});
+    expect("invoiceNo" in bare.file).toBe(false);
   });
 });
