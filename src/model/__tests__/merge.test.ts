@@ -178,3 +178,16 @@ describe("genId", () => {
     expect(tail(a)).not.toBe(tail(b));
   });
 });
+
+describe("mergeReports — pola VAT katalogu", () => {
+  it("nowszy raport bez VAT nie kasuje stawek ze starszego pliku", () => {
+    const withVat = emptyReport();
+    withVat.generatedAt = "2026-06-01T10:00:00.000Z";
+    withVat.catalog = [{ productId: "P1", name: "Cola", presentations: [], vatRate: 23, vatName: "VAT 23%" }];
+    const withoutVat = emptyReport();
+    withoutVat.generatedAt = "2026-06-08T10:00:00.000Z";
+    withoutVat.catalog = [{ productId: "P1", name: "Cola", presentations: [] }];
+    const { report } = mergeReports(withoutVat, withVat);
+    expect(report.catalog[0]).toMatchObject({ vatRate: 23, vatName: "VAT 23%", vatStale: true });
+  });
+});

@@ -26,6 +26,8 @@ export interface Product {
   vatName?: string | null;
   /** true = zapytanie price-breakdown padło; nie mylić z „brak VAT”. */
   vatError?: boolean;
+  /** true = stawka pochodzi z wcześniejszego snapshotu (świeży nie miał danych o VAT lub zapytanie padło). */
+  vatStale?: boolean;
 }
 
 export interface SaleLine {
