@@ -23,13 +23,19 @@ export interface InvoiceLine {
   qty: number;
   /** Jednostka surowo z faktury: „szt.”, „Karton”, „Zgrzewka”… */
   unit: string;
+  /**
+   * Cena netto za `unit`. WYJĄTEK: gdy ustawione jest `unitsPerPack`, to cena netto
+   * za 1 SZTUKĘ (nie za opakowanie), a `qty` liczy opakowania.
+   */
   netUnit: number;
   vatRate: number;
   netValue: number;
   /** Brutto pozycji, o ile faktura je podaje (inaczej null). */
   grossValue: number | null;
-  /** true gdy jednostka ≠ sztuki — przelicznika NIE zgadujemy. */
+  /** true gdy jednostka ≠ sztuki i nie znamy przelicznika — przelicznika NIE zgadujemy. */
   needsUnitConversion: boolean;
+  /** Sztuk w opakowaniu (np. z „X12” w nazwie), gdy faktura je podaje. qty × unitsPerPack = sztuki. */
+  unitsPerPack?: number;
   /** Partie i daty ważności (pusta tablica, gdy faktura ich nie ma). */
   batches: InvoiceBatch[];
 }
@@ -79,17 +85,30 @@ export class UnknownInvoiceLayoutError extends Error {
   }
 }
 
+/** Faktura korygująca: import nie może jej potraktować jak dostawy (ilości mogłyby wejść z plusem). */
+export class CorrectionInvoiceError extends Error {
+  constructor(message = "To jest faktura korygująca — import jej nie obsługuje.") {
+    super(message);
+    this.name = "CorrectionInvoiceError";
+  }
+}
+
+const CORRECTION_HEADER = /korygując|korekt[ay]|(?:^|[\s(])FK[\s\-/]?\d/im;
+
 // ───────────────────────── liczby, daty, pomocnicze ─────────────────────────
 
-/** Liczba w zapisie polskim: „1 327,46”, „86,21”, „24,000”. */
-const NUM = String.raw`-?\d{1,3}(?:[  ]\d{3})*,\d{2}`;
-const QTY = String.raw`\d+(?:,\d+)?`;
+/** Liczba w zapisie polskim; separator tysięcy: spacja, U+00A0, U+202F lub kropka (Coca-Cola: „1.672,96”). */
+const NUM = String.raw`-?\d{1,3}(?:[ \u00a0\u202f.]\d{3})*,\d{2}`;
+const QTY = String.raw`-?\d+(?:,\d+)?`;
 
+/** „1 327,46” / „1.672,96” → 1327.46 / 1672.96; „6” → 6. Kropka bez przecinka to część dziesiętna. */
 export function parsePl(s: string): number {
-  return Number(s.replace(/[  ]/g, "").replace(",", "."));
+  const t = s.replace(/[ \u00a0\u202f]/g, "");
+  return Number(t.includes(",") ? t.replace(/\./g, "").replace(",", ".") : t);
 }
 
 const grosze = (n: number) => Math.round(n * 100);
+const round2 = (n: number) => Math.round(n * 100) / 100;
 
 function isoFromPl(d: string, m: string, y: string): string {
   return `${y}-${m}-${d}`;
@@ -164,9 +183,10 @@ function validate(inv: Omit<ParsedInvoice, "warnings">): string[] {
   }
   for (const l of inv.lines) {
     // cena jednostkowa bywa zaokrąglona do groszy, więc tolerancja rośnie z ilością
-    if (Math.abs(l.qty * l.netUnit - l.netValue) > l.qty * 0.005 + 0.011) {
+    const pieces = l.qty * (l.unitsPerPack ?? 1);
+    if (Math.abs(pieces * l.netUnit - l.netValue) > pieces * 0.005 + 0.011) {
       w.push(
-        `Pozycja ${l.lp}: ilość × cena (${l.qty} × ${l.netUnit.toFixed(2)}) ≠ wartość netto ${l.netValue.toFixed(2)}.`
+        `Pozycja ${l.lp}: ilość × cena (${pieces} × ${l.netUnit.toFixed(2)}) ≠ wartość netto ${l.netValue.toFixed(2)}.`
       );
     }
   }
@@ -189,6 +209,11 @@ function finish(
   pre: string[],
   extra: (inv: Omit<ParsedInvoice, "warnings">) => string[] = () => []
 ): ParsedInvoice {
+  if (base.lines.some((l) => l.qty < 0 || l.netValue < 0)) {
+    throw new CorrectionInvoiceError(
+      "To jest faktura korygująca (ujemna ilość lub wartość w pozycjach) — import jej nie obsługuje."
+    );
+  }
   const totals = summary.totals ?? { net: 0, vat: 0, gross: 0 };
   const inv = { ...base, totals, vatBreakdown: summary.vatBreakdown, payable: summary.payable };
   const warnings = [...pre, ...validate(inv)];
@@ -200,11 +225,11 @@ function finish(
 // ───────────────────────── Trec / Bodypak (InsERT) ─────────────────────────
 
 const TREC_ROW = new RegExp(
-  String.raw`^(\d{1,3})\s+(.*?)\s*(\d{4} \d{2} \d{2})\s+(\d+,\d{3})\s+(\S+)\s+(${NUM})\s+(\d{1,2})\s+(${NUM})\s+(${NUM})\s+(${NUM})$`
+  String.raw`^(\d{1,3})\s+(.*?)\s*(\d{4} \d{2} \d{2})\s+(-?\d+,\d{3})\s+(\S+)\s+(${NUM})\s+(\d{1,2})\s+(${NUM})\s+(${NUM})\s+(${NUM})$`
 );
 /** Linia zaczynająca się od Lp i zawierająca kod CN — wygląda jak pozycja. */
 const TREC_CANDIDATE = /^\d{1,3}\s.*\b\d{4} \d{2} \d{2}\b/;
-const TREC_STOP = /^(Lp\b|Ciąg dalszy|InsERT|według stawki|Podatek|Podstawowy|Razem|Słownie|Wykaz opakowań)/;
+const TREC_STOP = /^(Lp\b|Strona\s+\d+\s+z\s+\d+|Ciąg dalszy|InsERT|według stawki|Podatek|Podstawowy|Razem|Słownie|Wykaz opakowań)/;
 
 const trecBodypak: InvoiceParser = {
   id: "trec-bodypak",
@@ -478,10 +503,131 @@ const sfd: InvoiceParser = {
   },
 };
 
+// ───────────────────────── Coca-Cola HBC Polska ─────────────────────────
+
+// Kod | Produkt | Ilość (ZGRZEWKI) | cena przed rabatem | po rabacie bez opłat | z opłatami | wartość netto | %VAT
+const CCHBC_ROW = new RegExp(
+  String.raw`^(\d{5,8})\s+(.+?)\s+(-?\d+)\s+(${NUM})\s+(${NUM})\s+(${NUM})\s+(${NUM})\s+(\d{1,2})%$`
+);
+const CCHBC_CANDIDATE = /^\d{5,8}\s+\S/;
+const CCHBC_PER_PIECE = new RegExp(String.raw`^Cena zaogr[ąa]glona za sztuk[ęe]\s+(${NUM})$`, "i");
+const CCHBC_DEPOSIT = new RegExp(String.raw`^(PET|CAN)\s+(\d+(?:\.\d+)?)L\s+(\d+)\s+(${NUM})\s+(${NUM})$`);
+const cchbcFind = (lines: string[], re: RegExp) => lines.map((l) => l.match(re)).find(Boolean) ?? null;
+
+const cchbc: InvoiceParser = {
+  id: "cchbc",
+  supplier: "Coca-Cola HBC Polska",
+  detect: (t) => hasSupplier(t, /COCA-COLA HBC POLSKA/i, "5242106963"),
+  parse(text) {
+    const lines = toLines(text);
+    const items: InvoiceLine[] = [];
+    const deposits: InvoiceDeposit[] = [];
+    const unrec: string[] = [];
+
+    const invoiceNo = text.match(/Dokumentu\s+(\d{6,})/)?.[1] ?? "";
+    const dIdx = lines.findIndex((l) => /Data wystawienia/.test(l));
+    const d = dIdx >= 0 ? lines.slice(dIdx, dIdx + 3).join(" ").match(/(\d{2})\.(\d{2})\.(\d{4})/) : null;
+    const issueDate = d ? isoFromPl(d[1], d[2], d[3]) : "";
+
+    const depStart = lines.findIndex((l) => /^System kaucyjny/.test(l));
+    const body = depStart >= 0 ? lines.slice(0, depStart) : lines;
+
+    for (let i = 0; i < body.length; i++) {
+      const m = body[i].match(CCHBC_ROW);
+      if (!m) {
+        if (CCHBC_CANDIDATE.test(body[i])) unrec.push(unrecognizedRow(body[i]));
+        continue;
+      }
+      const name = m[2].trim();
+      const pack = name.match(/\bX(\d+)\b/i);
+      const unitsPerPack = pack ? Number(pack[1]) : undefined;
+      // linie dodatkowe pod pozycją (rabat, opłaty, „Cena zaogrąglona za sztukę”) — do kolejnej pozycji
+      let perPiece: number | null = null;
+      for (let k = i + 1; k < body.length && !CCHBC_ROW.test(body[k]) && !CCHBC_CANDIDATE.test(body[k]); k++) {
+        const c = body[k].match(CCHBC_PER_PIECE);
+        if (c) {
+          perPiece = parsePl(c[1]);
+          break;
+        }
+      }
+      items.push({
+        lp: items.length + 1,
+        name,
+        cn: null,
+        sku: m[1],
+        ean: null,
+        qty: parsePl(m[3]),
+        unit: "zgrzewka",
+        // „Cena zaogrąglona za sztukę” = netto za 1 sztukę (gdy znamy unitsPerPack)
+        netUnit: perPiece ?? parsePl(m[6]),
+        vatRate: Number(m[8]),
+        netValue: parsePl(m[7]),
+        grossValue: null,
+        needsUnitConversion: unitsPerPack === undefined,
+        ...(unitsPerPack !== undefined ? { unitsPerPack } : {}),
+        batches: [],
+      });
+      if (perPiece === null) unrec.push(`Pozycja ${items.length}: brak „Ceny zaokrąglonej za sztukę” — wzięto cenę za opakowanie.`);
+    }
+
+    for (const l of depStart >= 0 ? lines.slice(depStart) : []) {
+      const m = l.match(CCHBC_DEPOSIT);
+      if (m) deposits.push({ name: `${m[1]} ${m[2]}L`, qty: Number(m[3]), unitPrice: parsePl(m[4]), value: parsePl(m[5]) });
+    }
+
+    // podsumowanie: osobne wiersze NETTO / VAT / BRUTTO dla stawki
+    const net = cchbcFind(lines, new RegExp(String.raw`^Wartość netto\s+\d+\s+(${NUM})$`));
+    const gross = cchbcFind(lines, new RegExp(String.raw`^Wartość faktury VAT w PLN\s+(${NUM})$`));
+    const pay = cchbcFind(lines, new RegExp(String.raw`^Razem w PLN\s+(${NUM})$`));
+    const rows = new Map<number, VatBreakdownRow>();
+    const setRow = (rate: number, patch: Partial<VatBreakdownRow>) =>
+      rows.set(rate, { ...(rows.get(rate) ?? { rate, net: 0, vat: 0, gross: 0 }), ...patch });
+    for (const l of lines) {
+      let m: RegExpMatchArray | null;
+      if ((m = l.match(new RegExp(String.raw`^NETTO VAT\s+(\d+)\s*%\s+(${NUM})$`)))) setRow(Number(m[1]), { net: parsePl(m[2]) });
+      else if ((m = l.match(new RegExp(String.raw`^VAT\s+(\d+)\s*%\s+(${NUM})$`)))) setRow(Number(m[1]), { vat: parsePl(m[2]) });
+      else if ((m = l.match(new RegExp(String.raw`^BRUTTO VAT\s+(\d+)\s*%\s+(${NUM})$`)))) setRow(Number(m[1]), { gross: parsePl(m[2]) });
+    }
+    const vatBreakdown = [...rows.values()].sort((a, b) => a.rate - b.rate);
+    const summary: Summary = {
+      totals:
+        net && gross
+          ? { net: parsePl(net[1]), vat: round2(vatBreakdown.reduce((s, r) => s + r.vat, 0)), gross: parsePl(gross[1]) }
+          : null,
+      vatBreakdown,
+      payable: pay ? parsePl(pay[1]) : null,
+    };
+
+    return finish(
+      { parserId: this.id, invoiceNo, issueDate, supplier: this.supplier, lines: items, deposits },
+      summary,
+      unrec,
+      (inv) => {
+        // „System kaucyjny”: ilość opakowań = Σ (zgrzewki × sztuk w zgrzewce) pozycji tego typu i pojemności
+        const w: string[] = [];
+        for (const dep of inv.deposits) {
+          const [type, cap] = dep.name.split(" ");
+          const capNum = Number(cap.replace(/L$/, ""));
+          const sum = inv.lines
+            .filter((l) => {
+              const m = l.name.match(/^(\d+(?:\.\d+)?)\s+(PET|CAN)\b/);
+              return m !== null && m[2] === type && Number(m[1]) === capNum;
+            })
+            .reduce((s, l) => s + l.qty * (l.unitsPerPack ?? 1), 0);
+          if (sum !== dep.qty) {
+            w.push(`Kaucja ${dep.name}: ${dep.qty} szt., a pozycje (zgrzewki × sztuk w zgrzewce) dają ${sum} szt.`);
+          }
+        }
+        return w;
+      }
+    );
+  },
+};
+
 // ───────────────────────── rejestr ─────────────────────────
 
 /** Kolejność nieistotna — detekcja wymaga nazwy I NIP-u sprzedawcy, więc parsery się wykluczają. */
-export const INVOICE_PARSERS: InvoiceParser[] = [trecBodypak, wkDzik, sfd];
+export const INVOICE_PARSERS: InvoiceParser[] = [trecBodypak, wkDzik, sfd, cchbc];
 
 export function detectInvoiceParser(
   text: string,
@@ -500,6 +646,7 @@ export function parseInvoiceText(
   text: string,
   parsers: InvoiceParser[] = INVOICE_PARSERS
 ): ParsedInvoice {
+  if (CORRECTION_HEADER.test(text)) throw new CorrectionInvoiceError();
   const parser = detectInvoiceParser(text, parsers);
   if (!parser) throw new UnknownInvoiceLayoutError();
   return parser.parse(text);

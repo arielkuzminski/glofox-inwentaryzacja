@@ -1,0 +1,38 @@
+Wizualizacja Dokumentu 2424441187
+Data wystawienia Forma płatności:
+27.10.2026 przelew
+Kod Produkt Ilość Cena jednostkowa netto Wartość %VAT
+netto
+Przed Zaokr. po Po rabacie
+rabatem rabacie bez z opłatami
+opłat
+1545124 0.5 CAN X12 MONSTER ULTRA WHITE DRS 6 67,92 47,54 51,14 306,86 23%
+Rabat stały klienta -30,00%
+OpłataKofeinaTauryna 0,60
+Opłata Cukier 3,00
+Cena zaogrąglona za sztukę 4,26
+168610 0.5 PET X12 KROPLA BESKIDU NIEGAZOW. DRS 12 22,92 16,04 16,04 192,53 23%
+Rabat stały klienta -30,00%
+Cena zaogrąglona za sztukę 1,34
+1434203 0.75 PET X12 KROPLA BESKID NIEGAZOW DRS 24 31,44 25,15 25,15 603,65 23%
+Rabat stały klienta -20,00%
+Cena zaogrąglona za sztukę 2,10
+174112 1.5 PET X6 KROPLA BESKIDU NIEGAZOWAN DRS 42 15,42 13,57 13,57 569,92 23%
+Rabat stały klienta -12,00%
+Cena zaogrąglona za sztukę 2,26
+RAZEM: WARTOŚĆ OBROTU BEZ OPŁAT 1.651,36
+Wartość netto 84 1.672,96
+NETTO VAT 23 % 1.672,96
+VAT 23 % 384,78
+BRUTTO VAT 23 % 2.057,74
+Wartość faktury VAT w PLN 2.057,74
+System kaucyjny
+Typ Pojemność opakowania Ilość opakowań Kaucja za sztukę Suma kaucji
+produktu (SZT) (PLN)
+PET 0.50L 144 0,50 72,00
+PET 0.75L 288 0,50 144,00
+PET 1.5L 252 0,50 126,00
+CAN 0.50L 72 0,50 36,00
+Wartość łączna kaucji
+378,00
+Razem w PLN 2.435,74

@@ -8,6 +8,7 @@ import {
   detectInvoiceParser,
   INVOICE_PARSERS,
   UnknownInvoiceLayoutError,
+  CorrectionInvoiceError,
   type InvoiceParser,
   type ParsedInvoice,
 } from "../invoice";
@@ -21,6 +22,9 @@ const TREC = "Sprzedawca: Nabywca:\nTrec Nutrition Sp. z o.o.\nNIP: 9581602454\n
 const DZIK = "Sprzedawca:\nWK DZIK\nSPÓŁKA Z OGRANICZONĄ\nNIP: 7010633012\n" + fixture("wkdzik-fs130.txt");
 const SFD = "Sprzedawca:\nSFD Spółka Akcyjna\nNIP: 754-302-22-22\n" + fixture("sfd-fs49.txt");
 
+const CCHBC =
+  "COCA-COLA HBC POLSKA SP. Z O. O.\nNIP: 524-21-06-963\n" + fixture("cchbc-2424441187.txt");
+
 const byLp = (inv: ParsedInvoice, lp: number) => inv.lines.find((l) => l.lp === lp)!;
 
 describe("parseInvoiceText — rejestr dostawców", () => {
@@ -28,6 +32,7 @@ describe("parseInvoiceText — rejestr dostawców", () => {
     expect(detectInvoiceParser(TREC)?.id).toBe("trec-bodypak");
     expect(detectInvoiceParser(DZIK)?.id).toBe("wk-dzik");
     expect(detectInvoiceParser(SFD)?.id).toBe("sfd");
+    expect(detectInvoiceParser(CCHBC)?.id).toBe("cchbc");
   });
 
   it("zgłasza jawny błąd 'nieznany układ faktury' zamiast zgadywać", () => {
@@ -58,7 +63,7 @@ describe("parseInvoiceText — rejestr dostawców", () => {
       }),
     };
     expect(parseInvoiceText("OBCY", [obcy]).invoiceNo).toBe("X");
-    expect(INVOICE_PARSERS.map((p) => p.id)).toEqual(["trec-bodypak", "wk-dzik", "sfd"]);
+    expect(INVOICE_PARSERS.map((p) => p.id)).toEqual(["trec-bodypak", "wk-dzik", "sfd", "cchbc"]);
   });
 });
 
@@ -356,5 +361,129 @@ describe("utwardzenie parserów", () => {
     for (const t of [TREC, DZIK, SFD]) {
       expect(parseInvoiceText(t).warnings.filter((w) => /nierozpoznany/i.test(w))).toEqual([]);
     }
+  });
+});
+
+describe("faktury korygujące i ujemne ilości", () => {
+  const ukladay: Array<[string, string]> = [
+    ["Trec", TREC],
+    ["WK DZIK", DZIK],
+    ["SFD", SFD],
+    ["Coca-Cola HBC", CCHBC],
+  ];
+
+  it.each(ukladay)("%s: nagłówek 'korygująca' / 'korekta' / 'FK' → CorrectionInvoiceError", (_n, t) => {
+    for (const naglowek of ["Faktura korygująca nr 1", "Nota korygująca", "Korekta faktury", "FK 12/2026"]) {
+      expect(() => parseInvoiceText(naglowek + "\n" + t)).toThrow(CorrectionInvoiceError);
+    }
+    expect(() => parseInvoiceText("Faktura korygująca\n" + t)).toThrow(/faktura korygująca — import jej nie obsługuje/i);
+  });
+
+  it("zwykłe faktury nie są brane za korygujące", () => {
+    for (const [, t] of ukladay) expect(() => parseInvoiceText(t)).not.toThrow();
+  });
+
+  it("Trec: ujemna ilość i ujemna wartość → CorrectionInvoiceError (nie cichy brak wiersza)", () => {
+    const t = TREC.replace("24,000 szt. 2,75 5 66,00 3,30 69,30", "-24,000 szt. 2,75 5 -66,00 -3,30 -69,30");
+    expect(() => parseInvoiceText(t)).toThrow(CorrectionInvoiceError);
+  });
+
+  it("WK DZIK: ujemna ilość → CorrectionInvoiceError", () => {
+    const t = DZIK.replace("24 szt. 5,84 140,16 23%", "-24 szt. 5,84 -140,16 23%");
+    expect(() => parseInvoiceText(t)).toThrow(CorrectionInvoiceError);
+  });
+
+  it("SFD: ujemna ilość → CorrectionInvoiceError", () => {
+    const t = SFD.replace("2202991911 12 szt. 1,94 23,28 5%", "2202991911 -12 szt. 1,94 -23,28 5%");
+    expect(() => parseInvoiceText(t)).toThrow(CorrectionInvoiceError);
+  });
+
+  it("Coca-Cola HBC: ujemna ilość → CorrectionInvoiceError", () => {
+    const t = CCHBC.replace("X12 MONSTER ULTRA WHITE DRS 6 67,92 47,54 51,14 306,86", "X12 MONSTER ULTRA WHITE DRS -6 67,92 47,54 51,14 -306,86");
+    expect(() => parseInvoiceText(t)).toThrow(CorrectionInvoiceError);
+  });
+
+  it("ujemna sama wartość netto (ilość dodatnia) też jest korektą", () => {
+    const t = TREC.replace("24,000 szt. 2,75 5 66,00", "24,000 szt. 2,75 5 -66,00");
+    expect(() => parseInvoiceText(t)).toThrow(CorrectionInvoiceError);
+  });
+});
+
+describe("parser liczb i stopka strony", () => {
+  it("wąska spacja U+202F i twarda spacja U+00A0 jako separator tysięcy", () => {
+    for (const sp of ["\u202f", "\u00a0"]) {
+      const trec = parseInvoiceText(TREC.replace("Razem: 1 327,46", `Razem: 1${sp}327,46`));
+      expect(trec.totals.net).toBe(1327.46);
+      expect(trec.warnings).toEqual([]);
+      const dzik = parseInvoiceText(DZIK.replace("Razem: 1 519,84 317,66 1 837,50", `Razem: 1${sp}519,84 317,66 1${sp}837,50`));
+      expect(dzik.totals).toEqual({ net: 1519.84, vat: 317.66, gross: 1837.5 });
+      expect(dzik.warnings).toEqual([]);
+    }
+  });
+
+  it("Trec: stopka 'Strona N z M' nie dokleja się do nazwy ostatniej pozycji", () => {
+    const t = TREC.replace("011 BLACK & ORANGE", "011 BLACK & ORANGE\nStrona 2 z 2");
+    expect(byLp(parseInvoiceText(t), 25).name).toBe("TREC GYM & TRAVEL BIG BAG 011 BLACK & ORANGE");
+  });
+});
+
+describe("parser Coca-Cola HBC (dokument 2424441187)", () => {
+  const inv = parseInvoiceText(CCHBC);
+
+  it("czyta numer, datę i dostawcę", () => {
+    expect(inv.invoiceNo).toBe("2424441187");
+    expect(inv.issueDate).toBe("2026-10-27");
+    expect(inv.supplier).toMatch(/Coca-Cola HBC/i);
+  });
+
+  it("daje 4 pozycje: zgrzewki, kod dostawcy (nie EAN), unitsPerPack z nazwy, cena za sztukę", () => {
+    expect(inv.lines).toHaveLength(4);
+    expect(inv.lines[0]).toMatchObject({
+      lp: 1, sku: "1545124", ean: null, name: "0.5 CAN X12 MONSTER ULTRA WHITE DRS", qty: 6,
+      unit: "zgrzewka", unitsPerPack: 12, needsUnitConversion: false,
+      netUnit: 4.26, vatRate: 23, netValue: 306.86,
+    });
+    expect(inv.lines.map((l) => [l.qty, l.unitsPerPack, l.netUnit, l.netValue])).toEqual([
+      [6, 12, 4.26, 306.86],
+      [12, 12, 1.34, 192.53],
+      [24, 12, 2.1, 603.65],
+      [42, 6, 2.26, 569.92],
+    ]);
+  });
+
+  it("czyta sumy z kropką jako separatorem tysięcy ('1.672,96')", () => {
+    expect(inv.totals).toEqual({ net: 1672.96, vat: 384.78, gross: 2057.74 });
+    expect(inv.vatBreakdown).toEqual([{ rate: 23, net: 1672.96, vat: 384.78, gross: 2057.74 }]);
+    expect(inv.payable).toBe(2435.74);
+  });
+
+  it("czyta tabelę 'System kaucyjny'", () => {
+    expect(inv.deposits.map((d) => [d.name, d.qty, d.unitPrice, d.value])).toEqual([
+      ["PET 0.50L", 144, 0.5, 72],
+      ["PET 0.75L", 288, 0.5, 144],
+      ["PET 1.5L", 252, 0.5, 126],
+      ["CAN 0.50L", 72, 0.5, 36],
+    ]);
+  });
+
+  it("kaucje zgadzają się z ilością × unitsPerPack — brak ostrzeżeń", () => {
+    expect(inv.warnings).toEqual([]);
+  });
+
+  it("ostrzega, gdy ilość opakowań w kaucji nie zgadza się z pozycjami", () => {
+    const t = CCHBC.replace("PET 0.75L 288 0,50 144,00", "PET 0.75L 300 0,50 150,00");
+    expect(parseInvoiceText(t).warnings.join("\n")).toMatch(/PET 0\.75L.*300.*288/);
+  });
+
+  it("brak 'X12' w nazwie → bez unitsPerPack i needsUnitConversion=true (nie zgadujemy)", () => {
+    const t = CCHBC.replace("0.5 PET X12 KROPLA BESKIDU", "0.5 PET KROPLA BESKIDU");
+    const l = parseInvoiceText(t).lines[1];
+    expect(l.unitsPerPack).toBeUndefined();
+    expect(l.needsUnitConversion).toBe(true);
+  });
+
+  it("wiersz pozycji niepasujący do wzorca → 'nierozpoznany wiersz'", () => {
+    const t = CCHBC.replace("306,86 23%", "306,86 23");
+    expect(parseInvoiceText(t).warnings.join("\n")).toMatch(/nierozpoznany wiersz: 1545124/i);
   });
 });
