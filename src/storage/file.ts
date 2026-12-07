@@ -25,6 +25,7 @@ export function normalizeReport(raw: LoadedReport): ReportState {
     ...raw,
     expiryBatches: raw.expiryBatches ?? [],
     minStock: raw.minStock ?? {},
+    unmatchedCounts: raw.unmatchedCounts ?? [],
     settings: { ...DEFAULT_SETTINGS, ...(raw.settings ?? {}) },
   };
 }

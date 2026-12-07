@@ -149,6 +149,17 @@ daty i uwagi — checkbox „także pozycje bez stanu” dokłada resztę katalo
 > Snapshot i spis rób przy **zamkniętym sklepie** — sprzedaż w trakcie liczenia
 > zaburza wynik.
 
+## Szybki spis na telefonie (`#szybki-spis`)
+
+Osobny, pełnoekranowy tryb pod iPhone'a: skan EAN aparatem → nazwa + stan Glofox → własna
+klawiatura → „Kolejny”. Skaner: `barcode-detector` (ponyfill na zxing-wasm; Safari nie ma
+natywnego `BarcodeDetector`), `.wasm` serwowany z `assets/`, ładowany dynamicznie tylko w tym
+trybie. Drugi skan tego samego wariantu **dolicza** (`addCount` → `PHYSICAL_COUNT` z sumą).
+Kody spoza snapshotu → `unmatchedCounts` (poza ledgerem, scalane po id). Wynik wraca na
+komputer jako pełny raport JSON (Web Share / pobranie) i scala się zwykłym importem.
+Kod: `src/model/quickCount.ts`, `src/ui/QuickCountView.tsx`, `src/ui/BarcodeScanner.tsx`.
+Instrukcja: `INSTRUKCJA.md`, CZĘŚĆ E1.
+
 ## Endpointy Glofox (potwierdzone)
 
 - **Stan:** `GET /products/listview/1/9999/null/1` — auth `Bearer` + `x-glofox-branch-id`.

@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useReport, type PersistStatus } from "./state/store";
 import { ingestSnapshot } from "./model/ledger";
 import { mergeReports } from "./model/merge";
@@ -21,6 +21,10 @@ import { ReportView } from "./ui/ReportView";
 import { CatalogCheckView } from "./ui/CatalogCheckView";
 import { VatAuditView } from "./ui/VatAuditView";
 import { SettingsView } from "./ui/SettingsView";
+import { QuickCountView } from "./ui/QuickCountView";
+
+/** Szybki spis na telefonie otwiera się z adresu …/#szybki-spis (zakładka na ekranie iPhone'a). */
+const QUICK_HASH = "#szybki-spis";
 
 type Tab =
   | "bridge"
@@ -52,6 +56,13 @@ export function App() {
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const [quick, setQuick] = useState(() => window.location.hash === QUICK_HASH);
+
+  useEffect(() => {
+    const onHash = () => setQuick(window.location.hash === QUICK_HASH);
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
 
   async function runPersist(action: () => Promise<void>, ok: string) {
     setErr(null);
@@ -100,6 +111,19 @@ export function App() {
   function onReset() {
     if (!confirm("Wyczyścić cały stan (kopia awaryjna + bieżące dane)?")) return;
     void reset().then(() => setMsg("Wyczyszczono stan."));
+  }
+
+  if (quick) {
+    return (
+      <QuickCountView
+        report={report}
+        update={update}
+        replace={replace}
+        onExit={() => {
+          window.location.hash = "";
+        }}
+      />
+    );
   }
 
   return (
@@ -163,6 +187,9 @@ export function App() {
           <button className="ghost" onClick={onReset}>
             Wyczyść stan
           </button>
+          <a className="pill" href={QUICK_HASH} style={{ alignSelf: "center" }}>
+            📱 Szybki spis (telefon)
+          </a>
           <input
             ref={fileRef}
             type="file"

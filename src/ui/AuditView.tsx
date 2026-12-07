@@ -18,6 +18,7 @@ import {
 import { useSort } from "./useSort";
 import { AuditTable } from "./AuditTable";
 import { StockUpdatePanel } from "./StockUpdatePanel";
+import { unmatchedTotals } from "../model/quickCount";
 
 export function AuditView({
   report,
@@ -446,6 +447,38 @@ export function AuditView({
           inaczej niż wynika z dostaw i sprzedaży.
         </p>
       </div>
+      <UnmatchedPanel report={report} source={source} />
     </>
+  );
+}
+
+/** Kody z szybkiego spisu (telefon), których nie było w snapshocie — nowe albo ukryte produkty. */
+function UnmatchedPanel({ report, source }: { report: ReportState; source: string }) {
+  const rows = unmatchedTotals(report, source);
+  if (!rows.length) return null;
+  return (
+    <div className="panel">
+      <h2>Nieznane kody ze spisu telefonem ({rows.length})</h2>
+      <p className="muted" style={{ marginTop: 0, fontSize: 12 }}>
+        Tych kodów nie ma w snapshocie: produkt ukryty w Glofoxie albo jeszcze niezałożony.
+        Nie trafiają do pliku aktualizacji stanów — przywróć albo dodaj je osobno.
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th>Kod</th>
+            <th className="num">Policzono</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.code}>
+              <td>{r.code}</td>
+              <td className="num">{r.qty}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }

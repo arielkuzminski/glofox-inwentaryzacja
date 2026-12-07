@@ -356,6 +356,33 @@ Najlepiej **przy zamkniętym sklepie** (sprzedaż w trakcie liczenia zaburza wyn
 
 ---
 
+## CZĘŚĆ E1. Szybki spis telefonem (iPhone)
+
+Liczysz z telefonem w ręce: skan kodu aparatem → nazwa i stan w Glofoxie → wpisujesz,
+ile stoi → **Kolejny** → następny produkt.
+
+**Raz na telefonie**
+1. Otwórz w Safari `https://arielkuzminski.github.io/glofox-inwentaryzacja/#szybki-spis`.
+2. Udostępnij → **Do ekranu początkowego**. Od teraz to ikona „Spis”.
+3. Ustawienia → Safari → Aparat → **Zezwalaj**, żeby nie pytało o aparat przy każdym wejściu.
+
+**Każdy spis**
+1. Na komputerze pobierz snapshot (CZĘŚĆ B) i prześlij plik na telefon (AirDrop, mail).
+2. Na telefonie: **Wgraj snapshot** → wskaż plik.
+3. **Skanuj**. Ten sam produkt w drugim miejscu (półka + magazynek) skanujesz jeszcze raz —
+   liczby się **sumują**, ekran pokazuje „Już policzone 6 → 10”.
+4. Pomyłka w liczbie: **Popraw** przy komunikacie po zapisie (zastępuje ostatnią liczbę).
+   Zły produkt przed zapisem: **Anuluj**.
+5. Kod nieczytelny albo produkt bez kodu: wpisz kod lub kawałek nazwy w pole pod aparatem.
+6. Kod spoza Glofoxa: ekran „Nie ma w Glofoxie” — policz i tak, trafi na osobną listę.
+7. Na koniec **Koniec skanowania → Zakończ i wyślij plik** i prześlij plik na komputer.
+
+**Na komputerze**: „Importuj snapshot z bookmarkletu” → plik z telefonu (scala się, nic nie
+kasuje) → zakładka *Spis* → „Aktualizuj stan Glofox” jak w CZĘŚCI E. Nieznane kody są na dole
+zakładki *Spis*.
+
+> Safari kasuje dane strony po ok. 7 dniach bez wizyty — wysyłaj plik od razu po spisie.
+
 ## CZĘŚĆ E2. Krótkie daty ważności
 
 Sieć wymaga kolumn „Krótka data ważności” i „Ilość sztuk z krótką datą”. Wpisujesz je

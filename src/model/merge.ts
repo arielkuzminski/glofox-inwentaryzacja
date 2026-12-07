@@ -5,12 +5,13 @@
 // samego pliku dwa razy niczego nie zmienia.
 
 import { mergeCatalog } from "./ledger";
-import { Audit, ExpiryBatch, LedgerEvent, ReportState } from "./types";
+import { Audit, ExpiryBatch, LedgerEvent, ReportState, UnmatchedCount } from "./types";
 
 export interface MergeStats {
   events: number;
   audits: number;
   batches: number;
+  unmatched: number;
 }
 
 /** Suma po id z policzeniem, ile wpisów doszło z `incoming`. */
@@ -50,6 +51,11 @@ export function mergeReports(
     (a, b) => (a.removedAt ? a : b.removedAt ? b : a),
   );
 
+  const unmatched = unionById<UnmatchedCount>(
+    local.unmatchedCounts ?? [],
+    incoming.unmatchedCounts ?? [],
+  );
+
   return {
     report: {
       ...newer,
@@ -59,6 +65,9 @@ export function mergeReports(
       ),
       audits: audits.items,
       expiryBatches: batches.items,
+      unmatchedCounts: unmatched.items.sort(
+        (a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id),
+      ),
       settings: { ...older.settings, ...newer.settings },
       minStock: { ...older.minStock, ...newer.minStock },
       snapshotWindows: { ...older.snapshotWindows, ...newer.snapshotWindows },
@@ -68,6 +77,7 @@ export function mergeReports(
       events: ledger.added,
       audits: audits.added,
       batches: batches.added,
+      unmatched: unmatched.added,
     },
   };
 }

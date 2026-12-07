@@ -58,7 +58,7 @@ describe("mergeReports — ledger", () => {
     const { report, stats } = mergeReports(a, a);
 
     expect(report.ledger).toHaveLength(a.ledger.length);
-    expect(stats).toEqual({ events: 0, audits: 0, batches: 0 });
+    expect(stats).toEqual({ events: 0, audits: 0, batches: 0, unmatched: 0 });
   });
 
   it("porządkuje zdarzenia chronologicznie", () => {

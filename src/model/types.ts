@@ -153,6 +153,20 @@ export interface Settings {
   toleranceUnits: number;
 }
 
+/**
+ * Kod zeskanowany w szybkim spisie, którego nie ma w snapshocie (nowy albo ukryty
+ * produkt). Poza ledgerem, bo nie ma wariantu, do którego dałoby się go przypiąć.
+ * Wpis = jedno doliczenie; suma per kod to policzona ilość (korekta = wpis ujemny).
+ */
+export interface UnmatchedCount {
+  id: string;
+  code: string;
+  qty: number;
+  at: string; // ISO
+  /** Sesja spisu (capturedAt snapshotu), jak PHYSICAL_COUNT. */
+  snapshotSource: string;
+}
+
 /** Kanoniczny, trwały stan modułu — eksportowany do JSON i importowany z powrotem. */
 export interface ReportState {
   schemaVersion: number;
@@ -170,6 +184,8 @@ export interface ReportState {
   /** variantKey -> stan minimalny, na którym opiera się rekomendacja zamówienia. */
   minStock: Record<string, number>;
   settings: Settings;
+  /** Nieznane kody z szybkiego spisu (telefon). Starsze pliki nie mają pola. */
+  unmatchedCounts?: UnmatchedCount[];
 }
 
 /**

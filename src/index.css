@@ -88,3 +88,112 @@ kbd {
 .stat .l { font-size: 12px; color: var(--muted); }
 .empty { color: var(--muted); font-size: 13px; padding: 12px 0; }
 .err { color: var(--danger); font-size: 13px; }
+
+/* ---------- Szybki spis na telefonie (#szybki-spis) ---------- */
+.qc {
+  position: fixed; inset: 0; background: #000; color: var(--text);
+  display: flex; flex-direction: column; overflow: hidden;
+  -webkit-user-select: none; user-select: none;
+}
+.qc button { touch-action: manipulation; }
+.qc .muted { color: var(--muted); }
+
+.qc-start {
+  flex: 1; overflow-y: auto; background: var(--bg);
+  display: flex; flex-direction: column; gap: 14px;
+  padding: calc(env(safe-area-inset-top) + 28px) 20px calc(env(safe-area-inset-bottom) + 24px);
+}
+.qc-start h1 { font-size: 30px; margin: 0; }
+.qc-sub { color: var(--muted); margin: 0; font-size: 16px; }
+.qc-progress { font-size: 20px; margin: 4px 0 10px; }
+.qc-progress strong { font-size: 28px; color: var(--ok); }
+.qc-hint { color: var(--muted); font-size: 13px; margin: 0; }
+
+.qc-big {
+  width: 100%; min-height: 64px; border-radius: 16px;
+  font-size: 22px; font-weight: 700; background: var(--accent); color: #fff;
+}
+.qc-big:active { transform: scale(0.98); }
+.qc-secondary { background: var(--panel); border: 1px solid var(--line); font-size: 18px; }
+.qc-link {
+  background: none; color: var(--muted); font-size: 15px; padding: 12px;
+  text-decoration: underline; align-self: center;
+}
+.qc-msg { font-size: 16px; margin: 0; }
+
+/* Aparat na całym ekranie, pod spodem pasek z wynikiem i wyszukiwarką. */
+.qc-camera { position: absolute; inset: 0; }
+.qc-camera video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.qc-aim {
+  position: absolute; left: 10%; right: 10%; top: 32%; height: 22%;
+  border: 3px solid rgba(255, 255, 255, 0.85); border-radius: 14px;
+  box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.35);
+}
+.qc-camera-msg {
+  position: absolute; top: calc(env(safe-area-inset-top) + 20px); left: 16px; right: 16px;
+  background: rgba(0, 0, 0, 0.7); padding: 12px 14px; border-radius: 12px;
+  font-size: 16px; margin: 0; text-align: center;
+}
+.qc-camera-err { color: var(--danger); }
+
+.qc-scanbar {
+  position: absolute; left: 0; right: 0; bottom: 0;
+  padding: 12px 14px calc(env(safe-area-inset-bottom) + 10px);
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.85) 25%);
+  display: flex; flex-direction: column; gap: 8px;
+}
+.qc-toast {
+  display: flex; align-items: center; gap: 10px; justify-content: space-between;
+  background: rgba(24, 27, 34, 0.95); border-radius: 12px; padding: 12px 14px; font-size: 16px;
+  animation: qc-pop 0.25s ease-out;
+}
+.qc-toast.ok { border-left: 5px solid var(--ok); }
+.qc-toast.err { border-left: 5px solid var(--danger); }
+.qc-toast-btn { background: var(--line); font-size: 15px; padding: 10px 14px; border-radius: 10px; }
+.qc-search { display: flex; gap: 8px; }
+.qc-search input { flex: 1; font-size: 17px; padding: 12px; border-radius: 12px; }
+.qc-search button { font-size: 16px; padding: 0 16px; border-radius: 12px; }
+
+/* Arkusz produktu nachodzi na aparat — strumień zostaje, więc kolejny skan rusza od razu. */
+.qc-sheet {
+  position: absolute; inset: 0; background: var(--bg); overflow-y: auto;
+  display: flex; flex-direction: column; gap: 10px;
+  padding: calc(env(safe-area-inset-top) + 18px) 18px calc(env(safe-area-inset-bottom) + 16px);
+  animation: qc-slide 0.18s ease-out;
+}
+.qc-sheet h2 { margin: 0; }
+.qc-name {
+  font-size: 20px; line-height: 1.2;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
+.qc-sum { font-size: 20px; color: var(--ok); font-weight: 700; }
+.qc-unknown { color: var(--warn); }
+.qc-facts { display: flex; gap: 10px; }
+.qc-facts > div {
+  flex: 1; background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
+  padding: 10px 12px; display: flex; flex-direction: column;
+}
+.qc-facts span { color: var(--muted); font-size: 13px; }
+.qc-facts strong { font-size: 28px; }
+.qc-label { margin: 6px 0 0; color: var(--muted); font-size: 15px; }
+.qc-display {
+  font-size: 44px; font-weight: 800; text-align: center; font-variant-numeric: tabular-nums;
+  background: var(--panel); border: 2px solid var(--accent); border-radius: 16px; padding: 4px;
+}
+.qc-keypad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: auto; }
+.qc-keypad button {
+  min-height: 56px; font-size: 28px; font-weight: 600; border-radius: 14px;
+  background: var(--panel); border: 1px solid var(--line); color: var(--text);
+}
+.qc-keypad button:active { background: var(--line); }
+.qc-keypad .qc-key-muted { font-size: 18px; color: var(--muted); }
+.qc-next { background: var(--ok); color: #06210f; min-height: 64px; font-size: 24px; flex-shrink: 0; }
+.qc-choices { display: flex; flex-direction: column; gap: 8px; }
+.qc-choices button {
+  text-align: left; font-size: 17px; padding: 16px; border-radius: 12px;
+  background: var(--panel); border: 1px solid var(--line); color: var(--text);
+}
+
+@keyframes qc-slide { from { transform: translateY(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes qc-pop { from { transform: scale(0.96); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .qc-sheet, .qc-toast { animation: none; } }
