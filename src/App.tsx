@@ -128,6 +128,9 @@ export function App() {
 
   return (
     <div className="app">
+      <a className="qc-banner" href={QUICK_HASH}>
+        📱 Szybki spis telefonem →
+      </a>
       <h1>Glofox — Inwentaryzacja</h1>
       <p className="subtitle">
         Spis, krótkie daty, zamówienia i kontrola ubytków w jednym miejscu. Manko =
