@@ -28,6 +28,17 @@ import {
   readJsonFile,
 } from "../storage/file";
 import { BarcodeScanner } from "./BarcodeScanner";
+import { Pairing, pairingFromHash } from "../model/sync";
+import type { LinkStatus } from "../sync/peerLink";
+
+/** Stan połączenia z laptopem, gdy telefon jest sparowany (laptop = jedyna baza). */
+export interface QuickSyncInfo {
+  status: LinkStatus;
+  detail: string | null;
+  pending: number;
+  sent: number;
+  onUnpair: () => void;
+}
 
 type Target =
   | { kind: "variant"; v: QuickVariant }
@@ -40,7 +51,7 @@ interface LastEntry {
   base: number;
 }
 
-type Screen = "start" | "scan" | "product" | "pick";
+type Screen = "start" | "scan" | "product" | "pick" | "pair";
 
 const MAX_DIGITS = 4;
 
@@ -50,6 +61,8 @@ export function QuickCountView({
   replace,
   onExit,
   scanner = BarcodeScanner,
+  sync,
+  onPair,
 }: {
   report: ReportState;
   update: (fn: (r: ReportState) => ReportState) => void;
@@ -57,6 +70,10 @@ export function QuickCountView({
   onExit: () => void;
   /** Podmieniany w testach — jsdom nie ma aparatu. */
   scanner?: typeof BarcodeScanner;
+  /** Obecne = telefon sparowany z laptopem; dane przychodzą z laptopa. */
+  sync?: QuickSyncInfo;
+  /** Zeskanowano kod QR z laptopa. */
+  onPair?: (p: Pairing) => void;
 }) {
   const Scanner = scanner;
   const source = latestSnapshotSource(report);
@@ -108,10 +125,28 @@ export function QuickCountView({
     setScreen("product");
   }
 
+  function onPairScan(code: string) {
+    const p = pairingFromHash(code);
+    if (p && onPair) {
+      beep();
+      setMsg(null);
+      setScreen("start");
+      onPair(p);
+    } else {
+      setMsg({ text: "To nie jest kod z laptopa. Na laptopie: „📱 Połącz telefon”.", cls: "err" });
+    }
+  }
+
   function lookup(input: string, fromCamera: boolean) {
-    if (!source) return;
     const term = input.trim();
     if (!term) return;
+    // Kod QR z laptopa zeskanowany w trakcie liczenia — też paruje.
+    if (pairingFromHash(term)) {
+      if (sync) setMsg({ text: "Już połączono z laptopem — skanuj produkty.", cls: "ok" });
+      else onPairScan(term);
+      return;
+    }
+    if (!source) return;
     const found = findByCode(report, source, term);
     if (fromCamera) {
       beep();
@@ -225,6 +260,23 @@ export function QuickCountView({
 
   // ---------- widoki ----------
 
+  if (screen === "pair") {
+    return (
+      <div className="qc">
+        <Scanner active onCode={onPairScan} />
+        <div className="qc-scanbar">
+          <div className="qc-toast ok">
+            <span>Skieruj aparat na kod QR na ekranie laptopa.</span>
+          </div>
+          {msg && msg.cls === "err" && <div className="qc-toast err">{msg.text}</div>}
+          <button className="qc-link" onClick={() => setScreen("start")}>
+            Anuluj
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   if (!source || screen === "start") {
     const progress = source ? quickProgress(report, source) : null;
     const unknown = source ? unmatchedTotals(report, source) : [];
@@ -232,6 +284,7 @@ export function QuickCountView({
       <div className="qc">
         <div className="qc-start">
           <h1>Szybki spis</h1>
+          {sync && <SyncBadge sync={sync} />}
           {source ? (
             <>
               <p className="qc-sub">Snapshot z {fmtDate(source)}</p>
@@ -242,30 +295,56 @@ export function QuickCountView({
               <button className="qc-big" onClick={startScanning}>
                 📷 Skanuj
               </button>
-              <button className="qc-big qc-secondary" onClick={() => void finish()}>
-                Zakończ i wyślij plik
-              </button>
-              <button className="qc-link" onClick={() => fileRef.current?.click()}>
-                Wgraj nowszy snapshot
-              </button>
-              <p className="qc-hint">
-                Po spisie od razu wyślij plik — Safari kasuje dane stron po ok. 7 dniach bez wizyty.
-              </p>
+              {sync ? (
+                <p className="qc-hint">
+                  Każdy wpis trafia od razu na laptop (zakładka Spis). Plik nie jest potrzebny.
+                </p>
+              ) : (
+                <>
+                  <button className="qc-big qc-secondary" onClick={() => void finish()}>
+                    Zakończ i wyślij plik
+                  </button>
+                  <button className="qc-link" onClick={() => fileRef.current?.click()}>
+                    Wgraj nowszy snapshot
+                  </button>
+                  <p className="qc-hint">
+                    Po spisie od razu wyślij plik — Safari kasuje dane stron po ok. 7 dniach bez wizyty.
+                  </p>
+                </>
+              )}
             </>
+          ) : sync ? (
+            <p className="qc-sub">Czekam na katalog z laptopa…</p>
           ) : (
             <>
+              {onPair && (
+                <button className="qc-big" onClick={() => { startScanning(); setScreen("pair"); }}>
+                  🔗 Połącz z laptopem (kod QR)
+                </button>
+              )}
               <p className="qc-sub">
                 Najpierw wgraj snapshot z Glofoxa (plik <code>glofox-snapshot-….json</code>).
               </p>
-              <button className="qc-big" onClick={() => fileRef.current?.click()}>
+              <button className={onPair ? "qc-big qc-secondary" : "qc-big"} onClick={() => fileRef.current?.click()}>
                 Wgraj snapshot
               </button>
             </>
           )}
           {msg && <p className={`qc-msg ${msg.cls}`}>{msg.text}</p>}
-          <button className="qc-link" onClick={onExit}>
-            Pełna wersja modułu
-          </button>
+          {sync ? (
+            <button
+              className="qc-link"
+              onClick={() => {
+                if (confirm("Odłączyć telefon od laptopa?")) sync.onUnpair();
+              }}
+            >
+              Odłącz od laptopa
+            </button>
+          ) : (
+            <button className="qc-link" onClick={onExit}>
+              Pełna wersja modułu
+            </button>
+          )}
           <input ref={fileRef} type="file" accept=".json" style={{ display: "none" }} onChange={onFile} />
         </div>
       </div>
@@ -283,6 +362,7 @@ export function QuickCountView({
 
       {screen === "scan" && (
         <div className="qc-scanbar">
+          {sync && <SyncBadge sync={sync} />}
           {msg && (
             <div className={`qc-toast ${msg.cls}`}>
               <span>{msg.text}</span>
@@ -390,6 +470,19 @@ export function QuickCountView({
       )}
     </div>
   );
+}
+
+function SyncBadge({ sync }: { sync: QuickSyncInfo }) {
+  const total = sync.sent + sync.pending;
+  const [cls, text] =
+    sync.status === "online"
+      ? sync.pending > 0
+        ? ["warn", `🟢 Laptop · wysyłam… ${sync.sent}/${total}`]
+        : ["ok", `🟢 Laptop połączony${total ? ` · zapisane ${sync.sent}/${total}` : ""}`]
+      : sync.status === "connecting"
+        ? ["muted", "Łączę z laptopem…"]
+        : ["err", `🟠 Brak połączenia${sync.pending ? ` — ${sync.pending} wpis(ów) czeka` : ""}${sync.detail ? ` (${sync.detail})` : ""}`];
+  return <div className={`qc-sync ${cls}`}>{text}</div>;
 }
 
 function fmtDate(iso: string): string {

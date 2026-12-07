@@ -160,6 +160,12 @@ komputer jako pełny raport JSON (Web Share / pobranie) i scala się zwykłym im
 Kod: `src/model/quickCount.ts`, `src/ui/QuickCountView.tsx`, `src/ui/BarcodeScanner.tsx`.
 Instrukcja: `INSTRUKCJA.md`, CZĘŚĆ E1.
 
+**Synchronizacja z laptopem:** „📱 Połącz telefon” pokazuje kod QR; telefon łączy się przez
+WebRTC (PeerJS, publiczny broker, dane P2P). Laptop jest jedyną bazą, telefon dostaje wycinek
+i odsyła wpisy na żywo (`hello` / `events` / `ack`, idempotentnie po `id`). Kod:
+`src/model/sync.ts`, `src/sync/peerLink.ts`, `src/sync/usePhoneSync.ts`,
+`src/ui/SyncHostPanel.tsx`. Decyzje: `docs/adr/` (0001–0003).
+
 ## Endpointy Glofox (potwierdzone)
 
 - **Stan:** `GET /products/listview/1/9999/null/1` — auth `Bearer` + `x-glofox-branch-id`.

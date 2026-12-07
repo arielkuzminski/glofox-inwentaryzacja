@@ -15,7 +15,7 @@ export interface MergeStats {
 }
 
 /** Suma po id z policzeniem, ile wpisów doszło z `incoming`. */
-function unionById<T extends { id: string }>(
+export function unionById<T extends { id: string }>(
   local: T[],
   incoming: T[],
   resolve: (a: T, b: T) => T = (a) => a,

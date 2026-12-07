@@ -11,7 +11,8 @@
 
 import { useEffect, useRef, useState } from "react";
 
-const FORMATS = ["ean_13", "ean_8", "upc_a", "upc_e", "code_128"];
+// qr_code: parowanie z laptopem tym samym aparatem.
+const FORMATS = ["ean_13", "ean_8", "upc_a", "upc_e", "code_128", "qr_code"];
 const SCAN_INTERVAL_MS = 120;
 /** Ile klatek z rzędu bez zablokowanego kodu, zanim wolno go zeskanować ponownie (~0,6 s). */
 const UNBLOCK_FRAMES = 5;

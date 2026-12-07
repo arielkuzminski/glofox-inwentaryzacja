@@ -366,7 +366,20 @@ ile stoi → **Kolejny** → następny produkt.
 2. Udostępnij → **Do ekranu początkowego**. Od teraz to ikona „Spis”.
 3. Ustawienia → Safari → Aparat → **Zezwalaj**, żeby nie pytało o aparat przy każdym wejściu.
 
-**Każdy spis**
+**Każdy spis — z laptopem (zalecane, bez plików)**
+1. Na laptopie: pobierz i zaimportuj snapshot (CZĘŚĆ B), potem **📱 Połącz telefon** — pojawi się kod QR.
+2. Na iPhonie: **Aparat** → skieruj na kod → stuknij w link (albo w szybkim spisie
+   „🔗 Połącz z laptopem”). Telefon dostaje katalog i stany, na górze widać „🟢 Laptop połączony”.
+3. Liczysz jak niżej. Każde „Kolejny” trafia od razu do zakładki *Spis* na laptopie
+   (na laptopie: „odebrano N wpisów · ostatni: …”). Pliku na koniec nie trzeba.
+4. Gdy połączenie padnie („🟠 Brak połączenia — N wpisów czeka”), liczysz dalej — telefon dośle
+   wpisy sam, kiedy laptop wróci. Laptop nie może zasnąć ani mieć zamkniętej karty.
+5. Po spisie: na laptopie zakładka *Spis* → „Aktualizuj stan Glofox” (CZĘŚĆ E). Sesję kończy
+   **Zakończ sesję** na laptopie.
+
+Laptop jest jedyną bazą — telefon sparowany to tylko skaner i wpisywanie.
+
+**Każdy spis — sam telefon z plikiem (awaryjnie)**
 1. Na komputerze pobierz snapshot (CZĘŚĆ B) i prześlij plik na telefon (AirDrop, mail).
 2. Na telefonie: **Wgraj snapshot** → wskaż plik.
 3. **Skanuj**. Ten sam produkt w drugim miejscu (półka + magazynek) skanujesz jeszcze raz —

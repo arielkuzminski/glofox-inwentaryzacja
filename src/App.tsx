@@ -22,6 +22,9 @@ import { CatalogCheckView } from "./ui/CatalogCheckView";
 import { VatAuditView } from "./ui/VatAuditView";
 import { SettingsView } from "./ui/SettingsView";
 import { QuickCountView } from "./ui/QuickCountView";
+import { SyncHostPanel } from "./ui/SyncHostPanel";
+import { Pairing, pairingFromHash } from "./model/sync";
+import { forgetPairing, loadStoredPairing, usePhoneSync } from "./sync/usePhoneSync";
 
 /** Szybki spis na telefonie otwiera się z adresu …/#szybki-spis (zakładka na ekranie iPhone'a). */
 const QUICK_HASH = "#szybki-spis";
@@ -56,10 +59,25 @@ export function App() {
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
-  const [quick, setQuick] = useState(() => window.location.hash === QUICK_HASH);
+  const [quick, setQuick] = useState(() => window.location.hash.startsWith(QUICK_HASH));
+  // Parowanie z laptopem: z kodu QR (…#szybki-spis?pair=…) albo zapamiętane z poprzedniej wizyty.
+  const [pairing, setPairing] = useState<Pairing | null>(
+    () => pairingFromHash(window.location.hash) ?? (window.location.hash.startsWith(QUICK_HASH) ? loadStoredPairing() : null),
+  );
+
+  // Sekret nie powinien wisieć w pasku adresu (historia, zakładka na ekranie początkowym).
+  useEffect(() => {
+    if (pairingFromHash(window.location.hash))
+      history.replaceState(null, "", window.location.pathname + window.location.search + QUICK_HASH);
+  }, [pairing]);
 
   useEffect(() => {
-    const onHash = () => setQuick(window.location.hash === QUICK_HASH);
+    const onHash = () => {
+      const h = window.location.hash;
+      setQuick(h.startsWith(QUICK_HASH));
+      const p = pairingFromHash(h);
+      if (p) setPairing(p);
+    };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
@@ -113,9 +131,22 @@ export function App() {
     void reset().then(() => setMsg("Wyczyszczono stan."));
   }
 
+  if (quick && pairing) {
+    return (
+      <PairedQuickCount
+        pairing={pairing}
+        onUnpair={() => {
+          forgetPairing();
+          setPairing(null);
+        }}
+      />
+    );
+  }
+
   if (quick) {
     return (
       <QuickCountView
+        onPair={setPairing}
         report={report}
         update={update}
         replace={replace}
@@ -191,7 +222,7 @@ export function App() {
             Wyczyść stan
           </button>
           <a className="pill" href={QUICK_HASH} style={{ alignSelf: "center" }}>
-            📱 Szybki spis (telefon)
+            📱 Szybki spis (ten telefon)
           </a>
           <input
             ref={fileRef}
@@ -201,6 +232,7 @@ export function App() {
             onChange={onFile}
           />
         </div>
+        <SyncHostPanel report={report} update={update} />
         {msg && <p className="ok" style={{ marginBottom: 0 }}>{msg}</p>}
         {err && <p className="err" style={{ marginBottom: 0 }}>{err}</p>}
       </div>
@@ -235,6 +267,23 @@ export function App() {
       )}
       {tab === "settings" && <SettingsView report={report} update={update} />}
     </div>
+  );
+}
+
+/**
+ * Telefon sparowany kodem QR: tylko skaner i wpisywanie. Jedyną bazą jest laptop —
+ * telefon pracuje na kopii wycinka z laptopa i odsyła każdy wpis na żywo.
+ */
+function PairedQuickCount({ pairing, onUnpair }: { pairing: Pairing; onUnpair: () => void }) {
+  const sync = usePhoneSync(pairing);
+  return (
+    <QuickCountView
+      report={sync.report}
+      update={sync.update}
+      replace={(r) => sync.update(() => r)}
+      onExit={onUnpair}
+      sync={{ status: sync.status, detail: sync.detail, pending: sync.pending, sent: sync.sent, onUnpair }}
+    />
   );
 }
 
