@@ -384,14 +384,25 @@ export function parseDeliveryDate(day: string): string | null {
   return d.toISOString();
 }
 
-/** Ostrzeżenie, gdy data przyjęcia jest sprzed ostatniego snapshotu (dostawa nie wejdzie do rozbieżności księgowej). */
+/** Dzień kalendarzowy (YYYY-MM-DD) w strefie lokalnej — domyślna data przyjęcia to „dziś” tutaj, nie w UTC. */
+export function localDay(d: Date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/**
+ * Ostrzeżenie, gdy data przyjęcia jest sprzed ostatniego snapshotu (dostawa nie wejdzie do
+ * rozbieżności księgowej). Porównujemy DNI lokalnie: dostawa z dziś po wieczornym snapshocie
+ * nie dostaje ostrzeżenia (wcześniej dzień liczony jako 12:00 zawsze był „przed” snapshotem z 19:00).
+ */
 export function dateBeforeSnapshotWarning(day: string, report: ReportState): string | null {
-  const at = parseDeliveryDate(day);
-  if (!at) return null;
+  if (!parseDeliveryDate(day)) return null;
   let last = "";
   for (const e of report.ledger) if (e.type === "SNAPSHOT" && e.at > last) last = e.at;
-  if (!last || at >= last) return null;
-  return `Data jest sprzed ostatniego snapshotu (${last.slice(0, 10)}) — taka dostawa nie wejdzie do rozbieżności księgowej, bo stan ze snapshotu już ją zawiera.`;
+  if (!last) return null;
+  const snapDay = localDay(new Date(last));
+  if (day >= snapDay) return null;
+  return `Data jest sprzed ostatniego snapshotu (${snapDay}) — taka dostawa nie wejdzie do rozbieżności księgowej, bo stan ze snapshotu już ją zawiera.`;
 }
 
 const norm = (x: string | undefined) => (x ?? "").trim().toLowerCase();

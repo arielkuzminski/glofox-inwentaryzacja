@@ -101,6 +101,17 @@ describe("Szybki spis — skan, liczba, Kolejny", () => {
     expect(unmatchedTotals(latest, SRC)).toEqual([{ code: "5901783951563", qty: 12 }]);
   });
 
+  it("komunikat z wyszukiwania znika po powrocie na ekran startowy", () => {
+    const { getByText, getByLabelText, queryByText } = render(<Harness />);
+    fireEvent.click(getByText("📷 Skanuj"));
+    fireEvent.change(getByLabelText("Kod albo nazwa"), { target: { value: "xyz" } });
+    fireEvent.click(getByText("Szukaj"));
+    expect(getByText("Nic nie pasuje do „xyz”.")).toBeTruthy();
+    expect(queryByText("Popraw")).toBeNull();
+    fireEvent.click(getByText("Koniec skanowania"));
+    expect(queryByText(/Nic nie pasuje/)).toBeNull();
+  });
+
   it("bez snapshotu prosi o wgranie pliku", () => {
     const { getByText } = render(
       <QuickCountView report={emptyReport()} update={() => {}} replace={() => {}} onExit={() => {}} scanner={FakeScanner} />,

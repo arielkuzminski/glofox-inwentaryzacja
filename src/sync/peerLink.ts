@@ -5,7 +5,7 @@
 // PeerJS ładujemy dynamicznie: kto nie paruje telefonu, nie pobiera biblioteki.
 
 import type { DataConnection, Peer as PeerType } from "peerjs";
-import { parseMessage, SyncMessage } from "../model/sync";
+import { parseMessage, SYNC_VERSION, SyncMessage } from "../model/sync";
 
 export type LinkStatus = "connecting" | "online" | "offline";
 
@@ -39,6 +39,19 @@ function quietClose(c: DataConnection | null) {
   c.close();
 }
 const CONNECT_TIMEOUT_MS = 12000;
+/** Ile laptop czeka po `bye`, zanim zamknie połączenia — żeby wiadomość zdążyła dojść. */
+const FAREWELL_MS = 500;
+
+/**
+ * Klucz urządzenia na laptopie: stały `deviceId` telefonu z metadanych połączenia.
+ * Telefon przy każdym łączeniu dostaje nowy peer id, a stare połączenia na iOS długo
+ * nie wygasają — liczenie po peer id dawało „Telefon połączony (3)” przy jednym telefonie.
+ * Stary telefon (bez `deviceId`) — jak dawniej, po peer id.
+ */
+export function deviceKey(c: { peer: string; metadata?: unknown }): string {
+  const m = c.metadata as { deviceId?: unknown } | undefined;
+  return typeof m?.deviceId === "string" && m.deviceId ? `dev:${m.deviceId}` : `peer:${c.peer}`;
+}
 
 /**
  * Laptop: rejestruje się na brokerze pod stałym `hostId` i przyjmuje telefony
@@ -52,10 +65,11 @@ export function startHost(opts: {
   onMessage: (peer: HostPeer, msg: SyncMessage) => void;
   onPeers: (count: number) => void;
   onStatus: (status: LinkStatus, detail?: string) => void;
-}): { broadcast(msg: SyncMessage): void; close(): void } {
+}): { broadcast(msg: SyncMessage): void; close(opts?: { farewell?: boolean }): void } {
   let closed = false;
   let peer: PeerType | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Połączenia po urządzeniu (`deviceKey`), nie po peer id — jedno urządzenie = jeden wpis. */
   const conns = new Map<string, DataConnection>();
 
   const wrap = (c: DataConnection): HostPeer => ({ id: c.peer, send: (m) => void c.send(m) });
@@ -86,11 +100,12 @@ export function startHost(opts: {
         c.on("open", () => c.close());
         return;
       }
+      const key = deviceKey(c);
       c.on("open", () => {
         // Ten sam telefon po wznowieniu przychodzi z nowym połączeniem — stare zamykamy.
-        const old = conns.get(c.peer);
+        const old = conns.get(key);
         if (old && old !== c) quietClose(old);
-        conns.set(c.peer, c);
+        conns.set(key, c);
         report();
         opts.onOpen(wrap(c));
       });
@@ -99,8 +114,8 @@ export function startHost(opts: {
         if (msg) opts.onMessage(wrap(c), msg);
       });
       const drop = () => {
-        if (conns.get(c.peer) === c) {
-          conns.delete(c.peer);
+        if (conns.get(key) === c) {
+          conns.delete(key);
           report();
         }
       };
@@ -109,17 +124,27 @@ export function startHost(opts: {
     });
   }
 
+  function teardown() {
+    if (retryTimer) clearTimeout(retryTimer);
+    for (const c of conns.values()) quietClose(c);
+    conns.clear();
+    quietDestroy(peer);
+  }
+
   void boot();
   return {
     broadcast(msg) {
       for (const c of conns.values()) if (c.open) void c.send(msg);
     },
-    close() {
+    /** `farewell`: najpierw `bye` do telefonów („sesja zakończona”), zamknięcie chwilę później. */
+    close(closeOpts) {
+      if (closed) return;
       closed = true;
       if (retryTimer) clearTimeout(retryTimer);
-      for (const c of conns.values()) quietClose(c);
-      conns.clear();
-      quietDestroy(peer);
+      if (closeOpts?.farewell && conns.size > 0) {
+        for (const c of conns.values()) if (c.open) void c.send({ type: "bye", v: SYNC_VERSION });
+        setTimeout(teardown, FAREWELL_MS);
+      } else teardown();
     },
   };
 }
@@ -132,6 +157,8 @@ export function startHost(opts: {
 export function joinHost(opts: {
   hostId: string;
   secret: string;
+  /** Stały identyfikator telefonu (`localStorage`), żeby laptop liczył urządzenia, nie połączenia. */
+  deviceId?: string;
   onOpen: () => void;
   onMessage: (msg: SyncMessage) => void;
   onStatus: (status: LinkStatus, detail?: string) => void;
@@ -172,7 +199,10 @@ export function joinHost(opts: {
       retry(err.type === "peer-unavailable" ? "laptop niedostępny — czy moduł jest otwarty?" : "brak sieci"),
     );
     p.on("open", () => {
-      const c = p.connect(opts.hostId, { metadata: { secret: opts.secret }, reliable: true });
+      const c = p.connect(opts.hostId, {
+        metadata: { secret: opts.secret, ...(opts.deviceId ? { deviceId: opts.deviceId } : {}) },
+        reliable: true,
+      });
       conn = c;
       c.on("open", () => {
         if (timer) clearTimeout(timer);

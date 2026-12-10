@@ -134,7 +134,10 @@ export function App() {
   if (quick && pairing) {
     return (
       <PairedQuickCount
+        // Nowa sesja = świeży stan hooka (load() przenosi niewysłane wpisy z poprzedniej).
+        key={`${pairing.hostId}.${pairing.secret}`}
         pairing={pairing}
+        onPair={setPairing}
         onUnpair={() => {
           forgetPairing();
           setPairing(null);
@@ -221,9 +224,6 @@ export function App() {
           <button className="ghost" onClick={onReset}>
             Wyczyść stan
           </button>
-          <a className="pill" href={QUICK_HASH} style={{ alignSelf: "center" }}>
-            📱 Szybki spis (ten telefon)
-          </a>
           <input
             ref={fileRef}
             type="file"
@@ -274,7 +274,15 @@ export function App() {
  * Telefon sparowany kodem QR: tylko skaner i wpisywanie. Jedyną bazą jest laptop —
  * telefon pracuje na kopii wycinka z laptopa i odsyła każdy wpis na żywo.
  */
-function PairedQuickCount({ pairing, onUnpair }: { pairing: Pairing; onUnpair: () => void }) {
+function PairedQuickCount({
+  pairing,
+  onPair,
+  onUnpair,
+}: {
+  pairing: Pairing;
+  onPair: (p: Pairing) => void;
+  onUnpair: () => void;
+}) {
   const sync = usePhoneSync(pairing);
   return (
     <QuickCountView
@@ -282,7 +290,16 @@ function PairedQuickCount({ pairing, onUnpair }: { pairing: Pairing; onUnpair: (
       update={sync.update}
       replace={(r) => sync.update(() => r)}
       onExit={onUnpair}
-      sync={{ status: sync.status, detail: sync.detail, pending: sync.pending, sent: sync.sent, onUnpair }}
+      onPair={onPair}
+      sync={{
+        pairing,
+        status: sync.status,
+        detail: sync.detail,
+        pending: sync.pending,
+        sent: sync.sent,
+        ended: sync.ended,
+        onUnpair,
+      }}
     />
   );
 }

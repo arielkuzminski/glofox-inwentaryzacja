@@ -135,7 +135,14 @@ kbd {
 .qc-link {
   background: none; color: var(--muted); font-size: 15px; padding: 12px;
   text-decoration: underline; align-self: center;
+  min-height: 44px; min-width: 44px; /* cel dotyku wg wytycznych Apple */
 }
+.qc-danger { background: var(--danger); color: #fff; font-size: 18px; }
+.qc-confirm {
+  display: flex; flex-direction: column; gap: 10px;
+  border: 1px solid var(--danger); border-radius: 14px; padding: 14px;
+}
+.qc-confirm p { margin: 0; }
 .qc-msg { font-size: 16px; margin: 0; }
 
 /* Aparat na całym ekranie, pod spodem pasek z wynikiem i wyszukiwarką. */
@@ -166,7 +173,10 @@ kbd {
 }
 .qc-toast.ok { border-left: 5px solid var(--ok); }
 .qc-toast.err { border-left: 5px solid var(--danger); }
-.qc-toast-btn { background: var(--line); font-size: 15px; padding: 10px 14px; border-radius: 10px; }
+.qc-toast-btn {
+  background: var(--line); font-size: 15px; padding: 10px 14px; border-radius: 10px;
+  min-height: 44px; min-width: 44px;
+}
 .qc-search { display: flex; gap: 8px; }
 .qc-search input { flex: 1; font-size: 17px; padding: 12px; border-radius: 12px; }
 .qc-search button { font-size: 16px; padding: 0 16px; border-radius: 12px; }

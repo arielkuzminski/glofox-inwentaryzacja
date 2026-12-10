@@ -21,7 +21,10 @@ export interface PhoneSubset {
 export type SyncMessage =
   | { type: "hello"; v: number; subset: PhoneSubset }
   | { type: "events"; v: number; events: LedgerEvent[]; unmatched: UnmatchedCount[] }
-  | { type: "ack"; v: number; ids: string[] };
+  | { type: "ack"; v: number; ids: string[] }
+  // Laptop zakończył sesję („Zakończ sesję”) — telefon przestaje się łączyć i prosi o nowy kod.
+  // Stary telefon (bez tej obsługi) ignoruje nieznany typ w `parseMessage`, więc wersja zostaje 1.
+  | { type: "bye"; v: number };
 
 const isObj = (x: unknown): x is Record<string, unknown> =>
   typeof x === "object" && x !== null && !Array.isArray(x);
@@ -57,6 +60,8 @@ export function parseMessage(raw: unknown): SyncMessage | null {
     case "ack":
       if (!Array.isArray(raw.ids) || !raw.ids.every((i) => typeof i === "string")) return null;
       return raw as unknown as SyncMessage;
+    case "bye":
+      return { type: "bye", v: SYNC_VERSION };
     default:
       return null;
   }
@@ -138,6 +143,26 @@ export function pendingSync(
       (u) => u.snapshotSource === source && !acked.has(u.id),
     ),
   };
+}
+
+/**
+ * Wszystkie wpisy spisu z telefonu (dowolna sesja), których laptop nie potwierdził.
+ * Telefon w trybie sparowanym nie tworzy innych zdarzeń niż PHYSICAL_COUNT i nieznane
+ * kody, a wszystko z `hello` od razu trafia do `acked` — więc to jest dokładnie kolejka
+ * do wysłania, także po zmianie snapshotu albo przeniesieniu wpisów do nowej sesji.
+ */
+export function unsentEntries(
+  report: ReportState,
+  acked: ReadonlySet<string>,
+): { events: LedgerEvent[]; unmatched: UnmatchedCount[] } {
+  return {
+    events: report.ledger.filter((ev) => ev.type === "PHYSICAL_COUNT" && !acked.has(ev.id)),
+    unmatched: (report.unmatchedCounts ?? []).filter((u) => !acked.has(u.id)),
+  };
+}
+
+export function samePairing(a: Pairing | null | undefined, b: Pairing | null | undefined): boolean {
+  return !!a && !!b && a.hostId === b.hostId && a.secret === b.secret;
 }
 
 /** Identyfikator albo sekret: 128 bitów losowości w base32 (bez znaków mylących w URL). */

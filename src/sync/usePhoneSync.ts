@@ -5,29 +5,68 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { emptyReport, ReportState } from "../model/types";
-import { applyHello, Pairing, pendingSync, sessionSource, SYNC_VERSION, SyncMessage } from "../model/sync";
+import {
+  applyHello,
+  Pairing,
+  pendingSync,
+  randomToken,
+  samePairing,
+  sessionSource,
+  SYNC_VERSION,
+  SyncMessage,
+  unsentEntries,
+} from "../model/sync";
 import { joinHost, LinkStatus, SyncLink } from "./peerLink";
 
 const STORE_KEY = "glofox-inw-phone-sync";
+const DEVICE_KEY = "glofox-inw-device-id";
 
 interface Stored {
   pairing: Pairing;
   report: ReportState;
   acked: string[];
+  /** Laptop zakończył tę sesję (`bye`) — nie łączymy się, czekamy na nowy kod. Brak = false (stare zapisy). */
+  ended?: boolean;
 }
 
-function load(pairing: Pairing): Stored {
+function readStored(): Stored | null {
   try {
     const raw = localStorage.getItem(STORE_KEY);
-    if (raw) {
-      const s = JSON.parse(raw) as Stored;
-      // Inny laptop/sesja = czysta kopia; nie mieszamy danych dwóch laptopów.
-      if (s.pairing?.hostId === pairing.hostId && s.pairing?.secret === pairing.secret) return s;
-    }
+    return raw ? (JSON.parse(raw) as Stored) : null;
   } catch {
-    // uszkodzony wpis — zaczynamy od zera
+    return null; // uszkodzony wpis — zaczynamy od zera
   }
-  return { pairing, report: emptyReport(), acked: [] };
+}
+
+/**
+ * Stan dla danej sesji. Inny laptop/sesja = czysta kopia (nie mieszamy danych dwóch laptopów),
+ * ALE wpisy spisu, których poprzedni laptop nie potwierdził, przechodzą do nowej sesji —
+ * inaczej przepadłyby po „Zakończ sesję” na laptopie. Nowy laptop łączy je po `id`.
+ */
+export function load(pairing: Pairing): Stored {
+  const s = readStored();
+  if (s && samePairing(s.pairing, pairing)) return s;
+  const fresh: Stored = { pairing, report: emptyReport(), acked: [] };
+  if (!s?.report?.ledger) return fresh;
+  const carried = unsentEntries(s.report, new Set(s.acked ?? []));
+  if (!carried.events.length && !carried.unmatched.length) return fresh;
+  return {
+    ...fresh,
+    report: { ...fresh.report, ledger: carried.events, unmatchedCounts: carried.unmatched },
+  };
+}
+
+/** Stały identyfikator telefonu — laptop po nim rozpoznaje to samo urządzenie po wznowieniu. */
+export function deviceId(): string {
+  try {
+    const known = localStorage.getItem(DEVICE_KEY);
+    if (known) return known;
+    const id = randomToken();
+    localStorage.setItem(DEVICE_KEY, id);
+    return id;
+  } catch {
+    return randomToken();
+  }
 }
 
 export function loadStoredPairing(): Pairing | null {
@@ -52,6 +91,8 @@ export interface PhoneSync {
   pending: number;
   /** Ile wpisów spisu tej sesji laptop potwierdził. */
   sent: number;
+  /** Laptop zakończył sesję — trzeba zeskanować nowy kod. */
+  ended: boolean;
 }
 
 export function usePhoneSync(
@@ -75,9 +116,9 @@ export function usePhoneSync(
 
   const flush = useCallback(() => {
     const s = stateRef.current;
-    const source = sessionSource(s.report);
-    if (!source) return;
-    const { events, unmatched } = pendingSync(s.report, source, new Set(s.acked));
+    // Wszystko, czego laptop nie potwierdził — także wpisy przeniesione z poprzedniej sesji
+    // (mogą mieć inny snapshot). Laptop łączy je po id, więc powtórka niczego nie dubluje.
+    const { events, unmatched } = unsentEntries(s.report, new Set(s.acked));
     if (events.length || unmatched.length)
       linkRef.current?.send({ type: "events", v: SYNC_VERSION, events, unmatched });
   }, []);
@@ -99,13 +140,23 @@ export function usePhoneSync(
       setTimeout(flush, 0);
     } else if (msg.type === "ack") {
       setState((s) => ({ ...s, acked: [...new Set([...s.acked, ...msg.ids])] }));
+    } else if (msg.type === "bye") {
+      // Laptop zamknął sesję: stare id już nie wróci, więc nie ponawiamy łączenia.
+      setState((s) => ({ ...s, ended: true }));
     }
   }, [flush]);
 
+  const ended = !!state.ended;
   useEffect(() => {
+    if (ended) {
+      setStatus("offline");
+      setDetail("sesja zakończona na laptopie");
+      return;
+    }
     const link = connect({
       hostId: pairing.hostId,
       secret: pairing.secret,
+      deviceId: deviceId(),
       onOpen: () => flush(),
       onMessage,
       onStatus: (st, d) => {
@@ -118,7 +169,7 @@ export function usePhoneSync(
       link.close();
       linkRef.current = null;
     };
-  }, [pairing.hostId, pairing.secret, connect, onMessage, flush]);
+  }, [pairing.hostId, pairing.secret, connect, onMessage, flush, ended]);
 
   // Każdy nowy wpis spisu leci od razu na laptop.
   useEffect(() => {
@@ -130,10 +181,19 @@ export function usePhoneSync(
   }, []);
 
   const source = sessionSource(state.report);
-  const counts = source ? pendingSync(state.report, source, new Set()) : { events: [], unmatched: [] };
-  const all = counts.events.length + counts.unmatched.length;
   const acked = new Set(state.acked);
+  const counts = source ? pendingSync(state.report, source, new Set()) : { events: [], unmatched: [] };
   const sent = [...counts.events, ...counts.unmatched].filter((e) => acked.has(e.id)).length;
+  // Niewysłane liczymy ze wszystkich sesji — także wpisy przeniesione z poprzedniego laptopa.
+  const unsent = unsentEntries(state.report, acked);
 
-  return { report: state.report, update, status, detail, pending: all - sent, sent };
+  return {
+    report: state.report,
+    update,
+    status,
+    detail,
+    pending: unsent.events.length + unsent.unmatched.length,
+    sent,
+    ended,
+  };
 }

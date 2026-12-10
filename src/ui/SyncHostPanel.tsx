@@ -123,6 +123,10 @@ export function SyncHostPanel({
   function stop() {
     if (!confirm("Zakończyć sesję? Telefon straci połączenie, a do nowej trzeba zeskanować nowy kod.")) return;
     localStorage.removeItem(HOST_KEY);
+    // Telefon dostaje `bye` i pokazuje „Sesja zakończona — zeskanuj nowy kod”, zamiast
+    // w kółko próbować połączyć się z laptopem, którego już nie ma.
+    hostRef.current?.close({ farewell: true });
+    hostRef.current = null;
     setSession(null);
     setQr(null);
     setPhones(0);

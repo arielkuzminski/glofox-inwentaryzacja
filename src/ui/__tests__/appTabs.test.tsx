@@ -32,4 +32,12 @@ describe("App — zakładki kombajnu", () => {
 
     expect(container.textContent).toContain("Najpierw zaimportuj snapshot");
   });
+
+  it("na laptopie nie ma linku przełączającego w szybki spis (zrywałby sesję z telefonem)", () => {
+    const { queryByText, container } = render(<App />);
+    expect(queryByText(/Szybki spis \(ten telefon\)/)).toBeNull();
+    // dojście do szybkiego spisu zostaje tylko jako baner (CSS pokazuje go na wąskich ekranach)
+    expect(container.querySelectorAll('a[href="#szybki-spis"]')).toHaveLength(1);
+    expect(container.querySelector("a.qc-banner")).not.toBeNull();
+  });
 });

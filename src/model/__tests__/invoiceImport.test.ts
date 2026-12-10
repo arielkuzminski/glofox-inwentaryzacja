@@ -278,6 +278,7 @@ describe("adapter ParsedInvoice → ImportLine (FS 363)", () => {
 
 import {
   dateBeforeSnapshotWarning,
+  localDay,
   findInvoiceDuplicates,
   invoiceBatchId,
   parseDeliveryDate,
@@ -333,6 +334,22 @@ describe("#13 ostrzeżenie o dacie sprzed ostatniego snapshotu", () => {
     expect(dateBeforeSnapshotWarning("2026-06-05", rep)).toBeNull();
     expect(dateBeforeSnapshotWarning("2026-05-30", emptyReport())).toBeNull();
     expect(dateBeforeSnapshotWarning("", rep)).toBeNull();
+  });
+
+  it("dostawa z dziś po wieczornym snapshocie — bez ostrzeżenia; z wczoraj — z ostrzeżeniem (dni lokalne)", () => {
+    const evening = ingestSnapshot(emptyReport(), {
+      schemaVersion: 1,
+      capturedAt: new Date(2026, 11, 7, 19, 30).toISOString(),
+      products: [{ productId: "a", name: "A", presentations: [{ presentationId: "v", name: "", stock: 1, price: 1 }] }],
+      sales: [],
+    });
+    expect(dateBeforeSnapshotWarning("2026-12-07", evening)).toBeNull();
+    expect(dateBeforeSnapshotWarning("2026-12-06", evening)).toMatch(/sprzed ostatniego snapshotu \(2026-12-07\)/);
+  });
+
+  it("localDay: dzień lokalny, nie UTC (00:30 to już dziś)", () => {
+    expect(localDay(new Date(2026, 11, 7, 0, 30))).toBe("2026-12-07");
+    expect(localDay(new Date(2026, 11, 7, 23, 59))).toBe("2026-12-07");
   });
 });
 

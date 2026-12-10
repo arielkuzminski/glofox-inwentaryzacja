@@ -28,15 +28,19 @@ import {
   readJsonFile,
 } from "../storage/file";
 import { BarcodeScanner } from "./BarcodeScanner";
-import { Pairing, pairingFromHash } from "../model/sync";
+import { Pairing, pairingFromHash, samePairing } from "../model/sync";
 import type { LinkStatus } from "../sync/peerLink";
 
 /** Stan połączenia z laptopem, gdy telefon jest sparowany (laptop = jedyna baza). */
 export interface QuickSyncInfo {
+  /** Bieżąca sesja — kod QR tej samej sesji nie paruje drugi raz. */
+  pairing: Pairing;
   status: LinkStatus;
   detail: string | null;
   pending: number;
   sent: number;
+  /** Laptop zakończył sesję (`bye`). */
+  ended: boolean;
   onUnpair: () => void;
 }
 
@@ -86,7 +90,10 @@ export function QuickCountView({
   const [query, setQuery] = useState("");
   /** Ostatni kod z aparatu — skaner ignoruje go, dopóki nie zniknie z kadru. */
   const [lastScanned, setLastScanned] = useState<string | null>(null);
-  const [msg, setMsg] = useState<{ text: string; cls: "ok" | "err" } | null>(null);
+  /** `fix` = komunikat po zapisie liczby — tylko wtedy jest „Popraw”. */
+  const [msg, setMsg] = useState<{ text: string; cls: "ok" | "err"; fix?: boolean } | null>(null);
+  /** „Odłącz” przy niewysłanych wpisach — pytamy na ekranie, z opcją zapisu pliku. */
+  const [confirmUnpair, setConfirmUnpair] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const audioRef = useRef<AudioContext | null>(null);
 
@@ -119,6 +126,11 @@ export function QuickCountView({
     setScreen("scan");
   }
 
+  function startPairScan() {
+    startScanning();
+    setScreen("pair");
+  }
+
   function open(t: Target, prefill = "") {
     setTarget(t);
     setDigits(prefill);
@@ -127,7 +139,10 @@ export function QuickCountView({
 
   function onPairScan(code: string) {
     const p = pairingFromHash(code);
-    if (p && onPair) {
+    if (p && sync && samePairing(p, sync.pairing)) {
+      setMsg({ text: "Już połączono z laptopem — skanuj produkty.", cls: "ok" });
+      setScreen("start");
+    } else if (p && onPair) {
       beep();
       setMsg(null);
       setScreen("start");
@@ -140,9 +155,12 @@ export function QuickCountView({
   function lookup(input: string, fromCamera: boolean) {
     const term = input.trim();
     if (!term) return;
-    // Kod QR z laptopa zeskanowany w trakcie liczenia — też paruje.
-    if (pairingFromHash(term)) {
-      if (sync) setMsg({ text: "Już połączono z laptopem — skanuj produkty.", cls: "ok" });
+    // Kod QR z laptopa zeskanowany w trakcie liczenia — też paruje. Kod INNEJ sesji (laptop
+    // zakończył poprzednią) przełącza telefon i przenosi niewysłane wpisy; ten sam — komunikat.
+    const p = pairingFromHash(term);
+    if (p) {
+      if (sync && samePairing(p, sync.pairing))
+        setMsg({ text: "Już połączono z laptopem — skanuj produkty.", cls: "ok" });
       else onPairScan(term);
       return;
     }
@@ -183,7 +201,7 @@ export function QuickCountView({
           }),
         );
         setLast({ ...last, added: n });
-        setMsg({ text: `✓ Poprawiono: ${displayName(target.v.productName)} — razem ${last.base + n} szt.`, cls: "ok" });
+        setMsg({ text: `✓ Poprawiono: ${displayName(target.v.productName)} — razem ${last.base + n} szt.`, cls: "ok", fix: true });
       } else {
         const base = countedSoFar(report, source, productId, presentationId) ?? 0;
         update((r) => addCount(r, { productId, presentationId, add: n, snapshotSource: source }));
@@ -191,13 +209,14 @@ export function QuickCountView({
         setMsg({
           text: `✓ ${displayName(target.v.productName)}: +${n}` + (base ? ` (razem ${base + n})` : ""),
           cls: "ok",
+          fix: true,
         });
       }
     } else {
       const delta = correcting && last ? n - last.added : n;
       update((r) => addUnmatched(r, { code: target.code, qty: delta, snapshotSource: source }));
       setLast({ target, added: n, base: 0 });
-      setMsg({ text: `✓ Nieznany kod ${target.code}: ${correcting ? "poprawiono na" : "+"}${n}`, cls: "ok" });
+      setMsg({ text: `✓ Nieznany kod ${target.code}: ${correcting ? "poprawiono na" : "+"}${n}`, cls: "ok", fix: true });
     }
     setCorrecting(false);
     setTarget(null);
@@ -269,7 +288,13 @@ export function QuickCountView({
             <span>Skieruj aparat na kod QR na ekranie laptopa.</span>
           </div>
           {msg && msg.cls === "err" && <div className="qc-toast err">{msg.text}</div>}
-          <button className="qc-link" onClick={() => setScreen("start")}>
+          <button
+            className="qc-link"
+            onClick={() => {
+              setMsg(null);
+              setScreen("start");
+            }}
+          >
             Anuluj
           </button>
         </div>
@@ -296,9 +321,18 @@ export function QuickCountView({
                 📷 Skanuj
               </button>
               {sync ? (
-                <p className="qc-hint">
-                  Każdy wpis trafia od razu na laptop (zakładka Spis). Plik nie jest potrzebny.
-                </p>
+                <>
+                  {sync.ended && (
+                    <button className="qc-big qc-secondary" onClick={startPairScan}>
+                      🔗 Zeskanuj nowy kod z laptopa
+                    </button>
+                  )}
+                  <p className="qc-hint">
+                    {sync.ended
+                      ? "Niewysłane wpisy zostają w telefonie i po zeskanowaniu nowego kodu trafią na laptop."
+                      : "Każdy wpis trafia od razu na laptop (zakładka Spis). Plik nie jest potrzebny."}
+                  </p>
+                </>
               ) : (
                 <>
                   <button className="qc-big qc-secondary" onClick={() => void finish()}>
@@ -314,11 +348,18 @@ export function QuickCountView({
               )}
             </>
           ) : sync ? (
-            <p className="qc-sub">Czekam na katalog z laptopa…</p>
+            <>
+              <p className="qc-sub">Czekam na katalog z laptopa…</p>
+              {sync.ended && (
+                <button className="qc-big" onClick={startPairScan}>
+                  🔗 Zeskanuj nowy kod z laptopa
+                </button>
+              )}
+            </>
           ) : (
             <>
               {onPair && (
-                <button className="qc-big" onClick={() => { startScanning(); setScreen("pair"); }}>
+                <button className="qc-big" onClick={startPairScan}>
                   🔗 Połącz z laptopem (kod QR)
                 </button>
               )}
@@ -331,15 +372,43 @@ export function QuickCountView({
             </>
           )}
           {msg && <p className={`qc-msg ${msg.cls}`}>{msg.text}</p>}
-          {sync ? (
-            <button
-              className="qc-link"
-              onClick={() => {
-                if (confirm("Odłączyć telefon od laptopa?")) sync.onUnpair();
-              }}
-            >
-              Odłącz od laptopa
-            </button>
+          {sync && confirmUnpair && sync.pending > 0 ? (
+            <div className="qc-confirm" role="alertdialog" aria-label="Odłączyć od laptopa?">
+              <p>
+                <strong>
+                  Masz {sync.pending} {unsentWord(sync.pending)} — po odłączeniu {sync.pending === 1 ? "przepadnie" : "przepadną"}.
+                </strong>
+              </p>
+              <p className="qc-hint">
+                Zapisz najpierw plik i zaimportuj go na laptopie („Importuj snapshot z bookmarkletu”).
+              </p>
+              <button className="qc-big" onClick={() => void finish()}>
+                Zapisz plik z wpisami
+              </button>
+              <button className="qc-big qc-danger" onClick={sync.onUnpair}>
+                Odłącz i usuń wpisy
+              </button>
+              <button className="qc-link" onClick={() => setConfirmUnpair(false)}>
+                Anuluj
+              </button>
+            </div>
+          ) : sync ? (
+            <>
+              {!sync.ended && sync.status === "offline" && (
+                <button className="qc-link" onClick={startPairScan}>
+                  Zeskanuj nowy kod z laptopa
+                </button>
+              )}
+              <button
+                className="qc-link"
+                onClick={() => {
+                  if (sync.pending > 0) setConfirmUnpair(true);
+                  else if (confirm("Odłączyć telefon od laptopa?")) sync.onUnpair();
+                }}
+              >
+                Odłącz od laptopa
+              </button>
+            </>
           ) : (
             <button className="qc-link" onClick={onExit}>
               Pełna wersja modułu
@@ -366,7 +435,7 @@ export function QuickCountView({
           {msg && (
             <div className={`qc-toast ${msg.cls}`}>
               <span>{msg.text}</span>
-              {last && msg.cls === "ok" && (
+              {last && msg.fix && (
                 <button className="qc-toast-btn" onClick={startCorrection}>
                   Popraw
                 </button>
@@ -389,7 +458,13 @@ export function QuickCountView({
             />
             <button type="submit">Szukaj</button>
           </form>
-          <button className="qc-link" onClick={() => setScreen("start")}>
+          <button
+            className="qc-link"
+            onClick={() => {
+              setMsg(null); // np. „Nic nie pasuje do …” nie ma wisieć na ekranie startowym
+              setScreen("start");
+            }}
+          >
             Koniec skanowania
           </button>
         </div>
@@ -474,8 +549,9 @@ export function QuickCountView({
 
 function SyncBadge({ sync }: { sync: QuickSyncInfo }) {
   const total = sync.sent + sync.pending;
-  const [cls, text] =
-    sync.status === "online"
+  const [cls, text] = sync.ended
+    ? ["err", `Sesja zakończona na laptopie — zeskanuj nowy kod${sync.pending ? ` (${sync.pending} wpis(ów) czeka, przeniosę je)` : ""}`]
+    : sync.status === "online"
       ? sync.pending > 0
         ? ["warn", `🟢 Laptop · wysyłam… ${sync.sent}/${total}`]
         : ["ok", `🟢 Laptop połączony${total ? ` · zapisane ${sync.sent}/${total}` : ""}`]
@@ -483,6 +559,14 @@ function SyncBadge({ sync }: { sync: QuickSyncInfo }) {
         ? ["muted", "Łączę z laptopem…"]
         : ["err", `🟠 Brak połączenia${sync.pending ? ` — ${sync.pending} wpis(ów) czeka` : ""}${sync.detail ? ` (${sync.detail})` : ""}`];
   return <div className={`qc-sync ${cls}`}>{text}</div>;
+}
+
+/** „1 niewysłany wpis”, „3 niewysłane wpisy”, „5 niewysłanych wpisów”. */
+function unsentWord(n: number): string {
+  if (n === 1) return "niewysłany wpis";
+  const d = n % 10;
+  const dd = n % 100;
+  return d >= 2 && d <= 4 && (dd < 12 || dd > 14) ? "niewysłane wpisy" : "niewysłanych wpisów";
 }
 
 function fmtDate(iso: string): string {

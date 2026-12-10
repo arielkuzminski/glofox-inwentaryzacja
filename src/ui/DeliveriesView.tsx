@@ -4,7 +4,7 @@ import { recordDelivery, recordAdjustment } from "../model/ledger";
 import { matchesQuery, variantRows, VariantRow } from "../state/store";
 import { useSort } from "./useSort";
 import { InvoiceImport } from "./InvoiceImport";
-import { batchesFromLedger } from "../model/invoiceImport";
+import { batchesFromLedger, localDay } from "../model/invoiceImport";
 import { buildDeliveryUpdate } from "../model/stockUpdate";
 import { downloadBlob } from "../storage/file";
 
@@ -19,7 +19,7 @@ export function DeliveriesView({
   const [q, setQ] = useState("");
   const [picked, setPicked] = useState<VariantRow | null>(null);
   const [qty, setQty] = useState("");
-  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(() => localDay()); // dziś lokalnie, nie w UTC
   const [note, setNote] = useState("");
 
   const matches = useMemo(() => {

@@ -11,7 +11,9 @@ import {
   pendingSync,
   phoneSubset,
   randomToken,
+  samePairing,
   SYNC_VERSION,
+  unsentEntries,
 } from "../sync";
 
 const OLD = "2026-11-30T10:00:00.000Z";
@@ -83,6 +85,36 @@ describe("parseMessage — śmieci z sieci są ignorowane", () => {
     expect(parseMessage({ type: "nope", v: SYNC_VERSION })).toBeNull();
     expect(parseMessage({ type: "events", v: SYNC_VERSION, events: [{}], unmatched: [] })).toBeNull();
     expect(parseMessage({ type: "ack", v: SYNC_VERSION, ids: ["a"] })).not.toBeNull();
+  });
+
+  it("„bye” (koniec sesji na laptopie) jest przyjmowane w wersji 1, w innej wersji — ignorowane", () => {
+    expect(parseMessage({ type: "bye", v: SYNC_VERSION })).toEqual({ type: "bye", v: SYNC_VERSION });
+    expect(parseMessage({ type: "bye", v: 2 })).toBeNull();
+  });
+});
+
+describe("unsentEntries — kolejka telefonu do wysłania", () => {
+  it("bierze niepotwierdzone wpisy ze WSZYSTKICH sesji, pomija potwierdzone i snapshot", () => {
+    const host = laptop();
+    let phone = applyHello(emptyReport(), phoneSubset(host)!);
+    const acked = new Set(phone.ledger.map((e) => e.id));
+    phone = addCount(phone, { productId: "A", presentationId: "1", add: 2, snapshotSource: OLD });
+    phone = addCount(phone, { productId: "A", presentationId: "1", add: 6, snapshotSource: NEW });
+    phone = addUnmatched(phone, { code: "5901783951563", qty: 1, snapshotSource: OLD });
+    const all = unsentEntries(phone, acked);
+    expect(all.events.map((e) => e.source).sort()).toEqual([NEW, OLD].sort());
+    expect(all.unmatched).toHaveLength(1);
+    // pendingSync widzi tylko bieżącą sesję — wpis ze starego snapshotu by utknął
+    expect(pendingSync(phone, NEW, acked).events).toHaveLength(1);
+
+    const done = new Set([...acked, ...all.events.map((e) => e.id), ...all.unmatched.map((u) => u.id)]);
+    expect(unsentEntries(phone, done)).toEqual({ events: [], unmatched: [] });
+  });
+
+  it("samePairing porównuje id laptopa i sekret", () => {
+    expect(samePairing({ hostId: "glofox-inw-a", secret: "x" }, { hostId: "glofox-inw-a", secret: "x" })).toBe(true);
+    expect(samePairing({ hostId: "glofox-inw-a", secret: "x" }, { hostId: "glofox-inw-a", secret: "y" })).toBe(false);
+    expect(samePairing(null, { hostId: "glofox-inw-a", secret: "x" })).toBe(false);
   });
 });
 

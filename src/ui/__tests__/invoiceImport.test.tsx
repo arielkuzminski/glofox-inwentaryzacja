@@ -236,9 +236,22 @@ describe("poprawki z przeglądu (#9–#16)", () => {
   it("#12 pusta data → komunikat i blokada zamiast RangeError", () => {
     const c = render(<Harness />);
     loadInv(c);
-    fireEvent.change(c.getByLabelText("Data faktury"), { target: { value: "" } });
+    fireEvent.change(c.getByLabelText("Data przyjęcia"), { target: { value: "" } });
     expect(c.getByText(/Podaj poprawną datę/)).toBeTruthy();
     expect(saveBtn(c).disabled).toBe(true);
+  });
+
+  it("data faktury z pliku nie nadpisuje daty przyjęcia — pokazana obok jako informacja", () => {
+    const c = render(<Harness />);
+    loadInv(c);
+    const field = c.getByLabelText("Data przyjęcia") as HTMLInputElement;
+    const d = new Date();
+    const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    expect(field.value).toBe(today);
+    fireEvent.change(field, { target: { value: "2026-06-10" } });
+    loadInv(c, '{"invoiceNo":"FS 78","supplier":"Trec","issueDate":"2026-06-03","lines":[{"name":"6PAK 80 WHEY PROTEIN 908g BANANA","qty":3}]}');
+    expect((c.getByLabelText("Data przyjęcia") as HTMLInputElement).value).toBe("2026-06-10");
+    expect(c.getByTestId("invoice-date").textContent).toBe("data faktury: 2026-06-03");
   });
 
   it("#13 podpowiedź o dacie przyjęcia i ostrzeżenie dla daty sprzed snapshotu", () => {
@@ -246,7 +259,7 @@ describe("poprawki z przeglądu (#9–#16)", () => {
     loadInv(c);
     expect(c.getByText(/data przyjęcia towaru/)).toBeTruthy();
     expect(c.queryByText(/sprzed ostatniego snapshotu \(/)).toBeNull();
-    fireEvent.change(c.getByLabelText("Data faktury"), { target: { value: "2026-05-01" } });
+    fireEvent.change(c.getByLabelText("Data przyjęcia"), { target: { value: "2026-05-01" } });
     expect(c.getByText(/sprzed ostatniego snapshotu \(2026-06-01\)/)).toBeTruthy();
   });
 

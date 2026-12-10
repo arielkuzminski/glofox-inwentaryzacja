@@ -5,6 +5,7 @@ import { addExpiryBatch } from "../model/expiry";
 import {
   buildImportRows,
   dateBeforeSnapshotWarning,
+  localDay,
   findInvoiceDuplicates,
   invoiceBatchId,
   nextBatchId,
@@ -54,7 +55,9 @@ export function InvoiceImport({
   const [errors, setErrors] = useState<string[]>([]);
   const [invoiceNo, setInvoiceNo] = useState("");
   const [supplier, setSupplier] = useState("");
-  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
+  // Data PRZYJĘCIA towaru — domyślnie dziś (lokalnie, nie UTC); faktura jej nie nadpisuje.
+  const [date, setDate] = useState(() => localDay());
+  const [invoiceDate, setInvoiceDate] = useState("");
   const [search, setSearch] = useState<Record<number, string>>({});
   const [saved, setSaved] = useState<{
     deliveries: DeliveryInput[];
@@ -83,7 +86,8 @@ export function InvoiceImport({
     setSaved(null);
     if (parsed.invoiceNo) setInvoiceNo(parsed.invoiceNo);
     if (parsed.supplier) setSupplier(parsed.supplier);
-    if (parsed.issueDate) setDate(parsed.issueDate.slice(0, 10));
+    // Data wystawienia to tylko informacja — pole „Data” zostaje datą przyjęcia.
+    setInvoiceDate(parsed.issueDate ? parsed.issueDate.slice(0, 10) : "");
   }
 
   async function onFile(f: File | undefined) {
@@ -224,8 +228,13 @@ export function InvoiceImport({
             </div>
             <div className="field">
               <label htmlFor="inv-date">Data</label>
-              <input id="inv-date" aria-label="Data faktury" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+              <input id="inv-date" aria-label="Data przyjęcia" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
             </div>
+            {invoiceDate && (
+              <span className="muted" data-testid="invoice-date" style={{ alignSelf: "flex-end", paddingBottom: 8 }}>
+                data faktury: {invoiceDate}
+              </span>
+            )}
           </div>
           <p className="muted" style={{ marginTop: 0 }}>
             Data = <strong>data przyjęcia towaru</strong> (nie data faktury). Dostawy sprzed ostatniego snapshotu nie
